@@ -1,6 +1,6 @@
-# Contributing to `koreanbots-sdk`
+# Contributing to `koreanbots-sdk-rs`
 
-Thank you for contributing to `koreanbots-sdk`!
+Thank you for contributing to `koreanbots-sdk-rs`!
 
 ## Architectural Guarantees
 
@@ -11,4 +11,4 @@ Thank you for contributing to `koreanbots-sdk`!
 
 ## License
 
-By contributing to `koreanbots-sdk`, you agree that your contributions will be licensed under the **Apache License, Version 2.0** ([LICENSE-APACHE](LICENSE-APACHE)).
+By contributing to `koreanbots-sdk-rs`, you agree that your contributions will be licensed under the **Apache License, Version 2.0** ([LICENSE-APACHE](LICENSE-APACHE)).

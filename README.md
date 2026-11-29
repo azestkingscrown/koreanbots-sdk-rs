@@ -1,8 +1,8 @@
-# koreanbots-sdk
+# koreanbots-sdk-rs
 
 **English** | [한국어](README.ko.md)
 
-[![CI](https://github.com/azestkingscrown/koreanbots-sdk/actions/workflows/ci.yml/badge.svg)](https://github.com/azestkingscrown/koreanbots-sdk/actions/workflows/ci.yml)
+[![CI](https://github.com/azestkingscrown/koreanbots-sdk-rs/actions/workflows/ci.yml/badge.svg)](https://github.com/azestkingscrown/koreanbots-sdk-rs/actions/workflows/ci.yml)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE-APACHE)
 [![Rust Edition 2024](https://img.shields.io/badge/rust-edition%202024-orange.svg)](https://doc.rust-lang.org/edition-guide/rust-2024/)
 [![Unsafe Forbidden](https://img.shields.io/badge/unsafe-forbid-brightgreen.svg)](crates/core/src/lib.rs)
