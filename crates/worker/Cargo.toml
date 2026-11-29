@@ -1,0 +1,23 @@
+[package]
+name = "koreanbots-worker"
+description = "Cloudflare Workers WASM webhook adapter and Fetch client for koreanbots-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+readme.workspace = true
+documentation = "https://docs.rs/koreanbots-worker"
+rust-version = "1.91"
+keywords = ["koreanbots", "cloudflare-workers", "wasm", "webhook", "discord"]
+categories = ["api-bindings", "asynchronous", "wasm", "web-programming"]
+
+[package.metadata.docs.rs]
+all-features = true
+targets = ["wasm32-unknown-unknown", "x86_64-unknown-linux-gnu"]
+
+[dependencies]
+koreanbots-core.workspace = true
+serde_json.workspace = true
+worker.workspace = true
+wasm-bindgen.workspace = true
+js-sys.workspace = true

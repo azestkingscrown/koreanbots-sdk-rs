@@ -1,0 +1,33 @@
+[package]
+name = "koreanbots-axum"
+description = "Axum webhook adapter, reqwest HTTP client, and Tokio sleeper for koreanbots-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+readme.workspace = true
+documentation = "https://docs.rs/koreanbots-axum"
+rust-version = "1.88"
+keywords = ["koreanbots", "axum", "discord", "webhook", "api"]
+categories = ["api-bindings", "asynchronous", "web-programming::http-server"]
+
+[package.metadata.docs.rs]
+all-features = true
+
+[features]
+default = ["reqwest"]
+reqwest = ["dep:reqwest"]
+
+[dependencies]
+koreanbots-core.workspace = true
+axum.workspace = true
+http.workspace = true
+serde_json.workspace = true
+tokio = { version = "1", features = ["rt", "time", "macros"] }
+thiserror.workspace = true
+reqwest = { workspace = true, optional = true }
+
+[dev-dependencies]
+http-body-util.workspace = true
+tokio.workspace = true
+tower.workspace = true

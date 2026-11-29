@@ -1,0 +1,26 @@
+[package]
+name = "koreanbots-sdk"
+description = "Modern async and WASM-ready unofficial Rust SDK for Koreanbots (한디리) API v2 and HTTP Webhooks"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+readme.workspace = true
+documentation = "https://docs.rs/koreanbots-sdk"
+rust-version = "1.85"
+keywords = ["koreanbots", "discord", "api", "wasm", "webhook"]
+categories = ["api-bindings", "asynchronous", "wasm", "web-programming"]
+
+[package.metadata.docs.rs]
+all-features = true
+
+[features]
+default = []
+axum = ["dep:koreanbots-axum"]
+reqwest = ["axum", "koreanbots-axum/reqwest"]
+worker = ["dep:koreanbots-worker"]
+
+[dependencies]
+koreanbots-core.workspace = true
+koreanbots-axum = { path = "../axum", version = "0.1.0", default-features = false, optional = true }
+koreanbots-worker = { path = "../worker", version = "0.1.0", optional = true }

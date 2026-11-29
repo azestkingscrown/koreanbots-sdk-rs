@@ -1,0 +1,81 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  fmt:
+    name: Format
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+      - run: cargo fmt --all -- --check
+
+  test:
+    name: Test (Native & Feature Matrix)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --workspace
+      - run: cargo test -p koreanbots-axum --no-default-features
+      - run: cargo test -p koreanbots-sdk --features "axum,reqwest"
+
+  clippy:
+    name: Clippy (Native & WASM)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+      - run: cargo clippy -p koreanbots-axum --all-targets --no-default-features -- -D warnings
+      - run: cargo clippy -p koreanbots-sdk --all-targets --features "axum,reqwest" -- -D warnings
+      - run: |
+          cargo clippy --target wasm32-unknown-unknown -p koreanbots-core -p koreanbots-worker -p cf-worker-webhook -- -D warnings
+          cargo clippy --target wasm32-unknown-unknown -p koreanbots-sdk --features "worker" -- -D warnings
+
+  wasm:
+    name: WASM Release Build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+      - run: |
+          cargo check --target wasm32-unknown-unknown -p koreanbots-core
+          cargo check --target wasm32-unknown-unknown -p koreanbots-sdk --features "worker"
+          cargo build --target wasm32-unknown-unknown --release -p cf-worker-webhook
+
+  docs-and-package:
+    name: Rustdoc & Package Check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - env:
+          RUSTDOCFLAGS: -D warnings
+        run: |
+          cargo doc --workspace --no-deps
+          cargo doc --no-deps --all-features -p koreanbots-sdk
+      - run: cargo package -p koreanbots-core
