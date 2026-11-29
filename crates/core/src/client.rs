@@ -631,7 +631,10 @@ impl<H: HttpClient, S: Sleeper, K: Clock> KoreanbotsClient<H, S, K> {
         let url = format!("{}{}", self.api_base_url, path_and_query);
         let mut headers = BTreeMap::new();
         headers.insert("user-agent".to_owned(), self.user_agent.clone());
-        headers.insert("content-type".to_owned(), "application/json".to_owned());
+        headers.insert("accept".to_owned(), "application/json".to_owned());
+        if body.is_some() {
+            headers.insert("content-type".to_owned(), "application/json".to_owned());
+        }
         if let Some(token) = &self.token {
             // Koreanbots expects the raw token in `Authorization` (without `Bearer ` prefix).
             headers.insert("authorization".to_owned(), token.as_str().to_owned());

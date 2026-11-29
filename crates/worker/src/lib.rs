@@ -67,6 +67,7 @@ impl Clock for WorkerClock {
 }
 
 type SecretValidator = Rc<dyn Fn(Option<&str>) -> bool>;
+type ChallengeHook = Rc<dyn Fn(&str)>;
 
 /// Configuration options for Cloudflare Workers Koreanbots HTTP Webhook endpoints.
 #[derive(Clone)]
@@ -74,6 +75,7 @@ pub struct WorkerWebhookConfig {
     /// Maximum allowed HTTP request body size in bytes (default: 1 MiB).
     pub max_body_bytes: usize,
     secret_validator: Option<SecretValidator>,
+    on_challenge: Option<ChallengeHook>,
 }
 
 impl Default for WorkerWebhookConfig {
@@ -81,6 +83,7 @@ impl Default for WorkerWebhookConfig {
         Self {
             max_body_bytes: DEFAULT_MAX_BODY_BYTES,
             secret_validator: None,
+            on_challenge: None,
         }
     }
 }
@@ -102,6 +105,15 @@ impl WorkerWebhookConfig {
             Some(p) => constant_time_eq(expected.as_bytes(), p.as_bytes()),
             None => false,
         }));
+        self
+    }
+
+    /// Registers a hook invoked when Koreanbots sends a valid `GET /?secret=...` challenge.
+    pub fn with_on_challenge<F>(mut self, hook: F) -> Self
+    where
+        F: Fn(&str) + 'static,
+    {
+        self.on_challenge = Some(Rc::new(hook));
         self
     }
 }
@@ -141,6 +153,9 @@ where
             let query = url.query().unwrap_or("");
             match handle_challenge_query(query) {
                 Ok(resp) => {
+                    if let Some(hook) = &config.on_challenge {
+                        hook(&resp.secret);
+                    }
                     let body = serde_json::to_string(&resp).unwrap_or_else(|_| "{}".to_owned());
                     let headers = Headers::new();
                     headers.set("content-type", "application/json")?;

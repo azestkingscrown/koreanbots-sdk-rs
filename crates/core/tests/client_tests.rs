@@ -178,4 +178,178 @@ fn endpoints_auth_headers_encoding_and_ratelimit_retries_work() {
         reqs[2].url,
         "https://koreanbots.dev/api/v2/search/bots?query=%ED%95%9C%EA%B5%AD%20%EB%94%94%EC%8A%A4%EC%BD%94%EB%93%9C&page=2"
     );
+    assert_eq!(
+        reqs[0].headers.get("content-type").map(String::as_str),
+        Some("application/json")
+    );
+    assert!(!reqs[2].headers.contains_key("content-type"));
+    assert_eq!(
+        reqs[2].headers.get("accept").map(String::as_str),
+        Some("application/json")
+    );
+}
+
+#[test]
+fn all_rest_endpoints_auth_guards_and_exhausted_rate_limits() {
+    use koreanbots_core::widget::{BotWidgetType, ServerWidgetType, WidgetOptions};
+
+    // Unauthenticated client blocks auth-only endpoints before hitting transport
+    let no_auth = KoreanbotsClient::new(MockTransport::default());
+    block_on_ready(async {
+        assert!(matches!(
+            no_auth.check_bot_vote("1", "2").await,
+            Err(KoreanbotsError::MissingAuthorization)
+        ));
+        assert!(matches!(
+            no_auth.check_server_vote("1", "2").await,
+            Err(KoreanbotsError::MissingAuthorization)
+        ));
+        assert!(matches!(
+            no_auth
+                .update_bot_stats("1", &BotStatsUpdate::servers(10))
+                .await,
+            Err(KoreanbotsError::MissingAuthorization)
+        ));
+    });
+
+    // Exhausted 429 retries return KoreanbotsError::RateLimited
+    let rl_transport = MockTransport::with_responses(vec![
+        json_resp(429, vec![("x-ratelimit-remaining", "0")], r#"{"code":429}"#),
+        json_resp(429, vec![("x-ratelimit-remaining", "0")], r#"{"code":429}"#),
+    ]);
+    let sleeper = RecordingSleeper::default();
+    let sleeps = Arc::clone(&sleeper.sleeps_ms);
+    let rl_client = KoreanbotsClient::with_token(rl_transport, AuthToken::new("tok").unwrap())
+        .with_retry(
+            sleeper,
+            RetryConfig {
+                max_retries: 1,
+                default_retry_after_ms: 500,
+                max_backoff_ms: 5_000,
+            },
+        );
+    block_on_ready(async {
+        assert!(matches!(
+            rl_client.get_user("123").await,
+            Err(KoreanbotsError::RateLimited(_))
+        ));
+    });
+    assert_eq!(*sleeps.lock().unwrap(), vec![500]);
+
+    // Cover remaining endpoints: votes list, new bots, bot vote, server, search servers,
+    // server owners, server vote, user, and SVG widgets
+    let transport = MockTransport::with_responses(vec![
+        json_resp(
+            200,
+            vec![],
+            r#"{"code":200,"version":2,"data":{"type":"VOTE","data":[],"currentPage":1,"totalPage":1}}"#,
+        ),
+        json_resp(
+            200,
+            vec![],
+            r#"{"code":200,"version":2,"data":{"type":"NEW","data":[],"currentPage":1,"totalPage":1}}"#,
+        ),
+        json_resp(
+            200,
+            vec![],
+            r#"{"code":200,"version":2,"data":{"voted":true,"lastVote":1700000000000}}"#,
+        ),
+        json_resp(
+            200,
+            vec![],
+            r#"{"code":200,"version":2,"data":{"id":"100","name":"MyGuild","state":"ok"}}"#,
+        ),
+        json_resp(
+            200,
+            vec![],
+            r#"{"code":200,"version":2,"data":{"type":"SEARCH","data":[],"currentPage":1,"totalPage":1}}"#,
+        ),
+        json_resp(
+            200,
+            vec![],
+            r#"{"code":200,"version":2,"data":[{"id":"200","username":"alice"}]}"#,
+        ),
+        json_resp(
+            200,
+            vec![],
+            r#"{"code":200,"version":2,"data":{"voted":false,"lastVote":0}}"#,
+        ),
+        json_resp(
+            200,
+            vec![],
+            r#"{"code":200,"version":2,"data":{"id":"200","username":"alice"}}"#,
+        ),
+        json_resp(200, vec![], "<svg>bot</svg>"),
+        json_resp(200, vec![], "<svg>server</svg>"),
+    ]);
+    let reqs = Arc::clone(&transport.requests);
+    let client = KoreanbotsClient::with_token(transport, AuthToken::new("tok").unwrap()).beta();
+
+    block_on_ready(async move {
+        assert_eq!(
+            client
+                .get_bot_votes_list(Some(1))
+                .await
+                .unwrap()
+                .current_page,
+            1
+        );
+        assert_eq!(client.get_new_bots().await.unwrap().current_page, 1);
+        assert!(client.check_bot_vote("10", "20").await.unwrap().voted);
+        assert_eq!(client.get_server("100").await.unwrap().name, "MyGuild");
+        assert_eq!(
+            client
+                .search_servers("커뮤니티", None)
+                .await
+                .unwrap()
+                .total_page,
+            1
+        );
+        assert_eq!(
+            client.get_server_owners("100").await.unwrap()[0].username,
+            "alice"
+        );
+        assert!(!client.check_server_vote("100", "200").await.unwrap().voted);
+        assert_eq!(client.get_user("200").await.unwrap().username, "alice");
+        assert_eq!(
+            client
+                .fetch_bot_widget_svg(BotWidgetType::Votes, "10", WidgetOptions::default())
+                .await
+                .unwrap(),
+            "<svg>bot</svg>"
+        );
+        assert_eq!(
+            client
+                .fetch_server_widget_svg(ServerWidgetType::Boost, "100", WidgetOptions::default())
+                .await
+                .unwrap(),
+            "<svg>server</svg>"
+        );
+    });
+
+    let recorded = reqs.lock().unwrap();
+    assert_eq!(recorded.len(), 10);
+    assert!(
+        recorded[0]
+            .url
+            .starts_with("https://beta.koreanbots.dev/api/v2/list/bots/votes?page=1")
+    );
+    assert_eq!(
+        recorded[2].url,
+        "https://beta.koreanbots.dev/api/v2/bots/10/vote?userID=20"
+    );
+    assert_eq!(
+        recorded[6].url,
+        "https://beta.koreanbots.dev/api/v2/servers/100/vote?userID=200"
+    );
+    assert!(
+        recorded[8]
+            .url
+            .starts_with("https://beta.koreanbots.dev/api/widget/bots/votes/10.svg")
+    );
+    assert!(
+        recorded[9]
+            .url
+            .starts_with("https://beta.koreanbots.dev/api/widget/servers/boost/100.svg")
+    );
 }

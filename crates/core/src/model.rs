@@ -121,6 +121,14 @@ fn default_none<T>() -> Option<T> {
     None
 }
 
+fn deserialize_null_default<'de, D, T>(deserializer: D) -> Result<T, D::Error>
+where
+    T: Default + Deserialize<'de>,
+    D: Deserializer<'de>,
+{
+    Ok(Option::deserialize(deserializer)?.unwrap_or_default())
+}
+
 /// Standard Koreanbots API v2 JSON response wrapper.
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 pub struct ApiResponse<T> {
@@ -540,23 +548,23 @@ pub struct Bot {
     pub tag: Option<String>,
     #[serde(default)]
     pub avatar: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_default")]
     pub owners: Vec<OwnerRef>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_default")]
     pub flags: BotFlags,
     #[serde(default)]
     pub lib: Option<String>,
     #[serde(default)]
     pub prefix: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_default")]
     pub votes: u64,
     #[serde(default)]
     pub servers: Option<u64>,
     #[serde(default)]
     pub shards: Option<u64>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_default")]
     pub intro: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_default")]
     pub desc: String,
     #[serde(default)]
     pub web: Option<String>,
@@ -566,7 +574,7 @@ pub struct Bot {
     pub url: Option<String>,
     #[serde(default)]
     pub discord: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_default")]
     pub category: Vec<BotCategory>,
     #[serde(default)]
     pub vanity: Option<String>,
@@ -578,7 +586,7 @@ pub struct Bot {
     pub status: Option<BotStatus>,
     #[serde(default)]
     pub state: Option<BotState>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_default")]
     pub enforcements: Vec<String>,
     /// Forward-compatible catch-all for extra undocumented fields.
     #[serde(flatten, default)]
@@ -600,25 +608,27 @@ pub struct Server {
     pub name: String,
     #[serde(default)]
     pub icon: Option<String>,
+    /// Server owner — expanded [`User`] in `GET /v2/servers/{id}` or Snowflake string ID when
+    /// nested inside `GET /v2/users/{id}`.
     #[serde(default)]
-    pub owner: Option<Box<User>>,
-    #[serde(default)]
+    pub owner: Option<OwnerRef>,
+    #[serde(default, deserialize_with = "deserialize_null_default")]
     pub flags: ServerFlags,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_default")]
     pub votes: u64,
     #[serde(default)]
     pub members: Option<u64>,
     #[serde(rename = "boostTier", default)]
     pub boost_tier: Option<u8>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_default")]
     pub intro: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_default")]
     pub desc: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_default")]
     pub category: Vec<ServerCategory>,
     #[serde(default)]
     pub invite: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_default")]
     pub emojis: Vec<ServerEmoji>,
     #[serde(default)]
     pub vanity: Option<String>,
@@ -628,7 +638,7 @@ pub struct Server {
     pub banner: Option<String>,
     #[serde(default)]
     pub state: Option<ServerState>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_default")]
     pub bots: Vec<BotRef>,
     /// Forward-compatible catch-all for extra undocumented fields.
     #[serde(flatten, default)]
@@ -648,11 +658,11 @@ pub struct User {
     pub avatar: Option<String>,
     #[serde(default)]
     pub github: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_default")]
     pub flags: UserFlags,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_default")]
     pub bots: Vec<BotRef>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_default")]
     pub servers: Vec<ServerRef>,
     /// Forward-compatible catch-all for extra undocumented fields.
     #[serde(flatten, default)]

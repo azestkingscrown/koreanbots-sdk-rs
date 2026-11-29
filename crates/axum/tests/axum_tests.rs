@@ -201,3 +201,150 @@ async fn live_tcp_client_roundtrip_with_retries_and_stats() {
     let search = client.search_bots("한디리 봇", Some(1)).await.unwrap();
     assert_eq!(search.current_page, 1);
 }
+
+#[tokio::test]
+async fn axum_webhook_enforces_body_limit_invalid_json_and_handler_500() {
+    let config = AxumWebhookConfig::new()
+        .with_expected_secret("sec")
+        .with_max_body_bytes(128);
+
+    let app = axum::Router::new().route(
+        "/webhook",
+        webhook_route_with_config(config, |_payload| async {
+            Err::<WebhookOutcome<std::future::Ready<()>>, &str>("db offline")
+        }),
+    );
+
+    // 1. Missing secret query on GET -> 400
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("GET")
+                .uri("/webhook")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+
+    // 2. Oversized Content-Length header -> 413
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/webhook")
+                .header(HEADER_WEBHOOK_SECRET, "sec")
+                .header("content-length", "9999")
+                .body(Body::from(vec![b'a'; 256]))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::PAYLOAD_TOO_LARGE);
+
+    // 3. Oversized streaming body without Content-Length -> 413
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/webhook")
+                .header(HEADER_WEBHOOK_SECRET, "sec")
+                .body(Body::from(vec![b'a'; 200]))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::PAYLOAD_TOO_LARGE);
+
+    // 4. Invalid JSON with valid secret -> 400
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/webhook")
+                .header(HEADER_WEBHOOK_SECRET, "sec")
+                .body(Body::from("{not-json"))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+
+    // 5. Handler error -> 500 (signals Koreanbots to retry instead of disabling webhook)
+    let valid_payload =
+        br#"{"type":"bot","data":{"type":1,"botId":"1","before":1,"after":2},"timestamp":1}"#;
+    let resp = app
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/webhook")
+                .header(HEADER_WEBHOOK_SECRET, "sec")
+                .body(Body::from(valid_payload.as_slice()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::INTERNAL_SERVER_ERROR);
+}
+
+#[cfg(feature = "reqwest")]
+#[tokio::test]
+#[ignore = "live read-only network test against https://koreanbots.dev"]
+async fn live_koreanbots_public_endpoints_and_widgets() {
+    use koreanbots_axum::unauthenticated_axum_client;
+    use koreanbots_core::client::KoreanbotsError;
+    use koreanbots_core::widget::{BotWidgetType, ServerWidgetType, WidgetOptions, WidgetStyle};
+
+    let client = unauthenticated_axum_client();
+
+    // 1. Real live GET /api/v2/servers/{id}/owners (official Koreanbots server)
+    let owners = client
+        .get_server_owners("653083797763522580")
+        .await
+        .expect("live get_server_owners");
+    assert!(!owners.is_empty());
+    assert!(
+        owners
+            .iter()
+            .all(|u| !u.id.is_empty() && !u.username.is_empty())
+    );
+
+    // 2. Real live bot SVG widget
+    let bot_svg = client
+        .fetch_bot_widget_svg(
+            BotWidgetType::Votes,
+            "653534001742741552",
+            WidgetOptions::new().style(WidgetStyle::Flat),
+        )
+        .await
+        .expect("live bot widget svg");
+    assert!(bot_svg.contains("<svg"));
+
+    // 3. Real live server SVG widget
+    let srv_svg = client
+        .fetch_server_widget_svg(
+            ServerWidgetType::Members,
+            "653083797763522580",
+            WidgetOptions::new().style(WidgetStyle::Classic),
+        )
+        .await
+        .expect("live server widget svg");
+    assert!(srv_svg.contains("<svg"));
+
+    // 4. Real live unauthenticated GET /api/v2/bots/{id} -> structured 401 with rate-limit info
+    let err = client.get_bot("653534001742741552").await.unwrap_err();
+    match err {
+        KoreanbotsError::Api(detail) => {
+            assert_eq!(detail.status, 401);
+            assert!(detail.message.is_some());
+            assert!(detail.rate_limit.limit.is_some());
+            assert!(detail.rate_limit.reset_unix_secs.is_some());
+        }
+        other => panic!("expected structured 401 Api error, got {other:?}"),
+    }
+}

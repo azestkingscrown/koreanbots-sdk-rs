@@ -149,6 +149,21 @@ impl AxumWebhookConfig {
 ///
 /// For production, prefer [`webhook_route_with_config`] with `.with_expected_secret(...)` or
 /// `.with_secret_validator(...)`.
+///
+/// ```no_run
+/// use koreanbots_axum::{AxumWebhookConfig, webhook_route_with_config};
+/// use koreanbots_core::webhook::WebhookOutcome;
+///
+/// let config = AxumWebhookConfig::new().with_expected_secret("whsec_example");
+/// let _app: axum::Router = axum::Router::new().route(
+///     "/koreanbots/webhook",
+///     webhook_route_with_config(config, |_payload| async {
+///         Ok::<WebhookOutcome<std::future::Ready<()>>, std::convert::Infallible>(
+///             WebhookOutcome::Completed,
+///         )
+///     }),
+/// );
+/// ```
 pub fn webhook_route<F, Fut, TaskFut, E>(handler: F) -> MethodRouter
 where
     F: Fn(WebhookPayload) -> Fut + Clone + Send + Sync + 'static,

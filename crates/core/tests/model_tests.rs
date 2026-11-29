@@ -1,7 +1,7 @@
 use koreanbots_core::model::{
     ApiResponse, Bot, BotCategory, BotFlags, BotRef, BotState, BotStatsUpdate, BotStatus, ListType,
-    OwnerRef, PaginatedList, Server, ServerCategory, ServerFlags, ServerState, User, UserFlags,
-    VoteCheck,
+    OwnerRef, PaginatedList, Server, ServerCategory, ServerFlags, ServerRef, ServerState, User,
+    UserFlags, VoteCheck,
 };
 
 #[test]
@@ -138,13 +138,87 @@ fn server_and_user_expanded_refs_deserialize_cleanly() {
             ServerCategory::ItAndScience,
         ]
     );
-    let owner: &User = server.owner.as_deref().unwrap();
+    let owner: &User = match server.owner.as_ref().unwrap() {
+        OwnerRef::User(u) => u,
+        other => panic!("expected expanded User, got {other:?}"),
+    };
     assert!(
         owner
             .flags
             .contains(UserFlags::STAFF | UserFlags::BUG_HUNTER | UserFlags::BOT_REVIEWER)
     );
     assert_eq!(server.bots[0].id(), "653534001742741552");
+}
+
+#[test]
+fn user_nested_server_string_owner_explicit_nulls_and_unknown_status_regression() {
+    // Regression: GET /v2/users/{id} embeds Server objects whose `owner` is a string ID, not an object,
+    // and live payloads may contain explicit nulls or status "???".
+    let user_raw = r#"{
+        "code": 200,
+        "version": 2,
+        "data": {
+            "id": "351613953769603073",
+            "flags": null,
+            "github": null,
+            "tag": "0",
+            "username": "maryst.me",
+            "globalName": "매리",
+            "bots": [
+                {
+                    "id": "653534001742741552",
+                    "name": "NullSafeBot",
+                    "owners": null,
+                    "flags": null,
+                    "votes": null,
+                    "intro": null,
+                    "desc": null,
+                    "category": null,
+                    "enforcements": null,
+                    "status": "???"
+                }
+            ],
+            "servers": [
+                {
+                    "id": "653083797763522580",
+                    "name": "한국 디스코드 리스트",
+                    "owner": "288302173912170497",
+                    "flags": null,
+                    "votes": null,
+                    "intro": null,
+                    "desc": null,
+                    "category": null,
+                    "emojis": null,
+                    "bots": null,
+                    "state": "ok"
+                }
+            ]
+        }
+    }"#;
+
+    let env: ApiResponse<User> = serde_json::from_str(user_raw).unwrap();
+    let user = env.data.unwrap();
+    assert_eq!(user.global_name.as_deref(), Some("매리"));
+    assert_eq!(user.tag.as_deref(), Some("0"));
+    assert!(user.flags.is_empty());
+
+    let BotRef::Bot(bot) = &user.bots[0] else {
+        panic!("expected embedded Bot object");
+    };
+    assert_eq!(bot.status, Some(BotStatus::Unknown("???".to_owned())));
+    assert!(bot.owners.is_empty());
+    assert!(bot.enforcements.is_empty());
+    assert_eq!(bot.votes, 0);
+
+    let ServerRef::Server(srv) = &user.servers[0] else {
+        panic!("expected embedded Server object");
+    };
+    assert_eq!(
+        srv.owner.as_ref().map(OwnerRef::id),
+        Some("288302173912170497")
+    );
+    assert!(srv.emojis.is_empty());
+    assert!(srv.bots.is_empty());
 }
 
 #[test]

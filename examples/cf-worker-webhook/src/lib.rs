@@ -6,11 +6,16 @@ use worker::{Context, Env, Request, Response, Result, event};
 
 #[event(fetch)]
 async fn fetch(req: Request, env: Env, ctx: Context) -> Result<Response> {
-    let expected_secret = env.secret("KOREANBOTS_WEBHOOK_SECRET")?.to_string();
-    let config = WorkerWebhookConfig::new().with_expected_secret(expected_secret);
+    let mut config = WorkerWebhookConfig::new();
+    if let Ok(secret) = env.secret("KOREANBOTS_WEBHOOK_SECRET") {
+        config = config.with_expected_secret(secret.to_string());
+    }
 
-    let token = env.secret("KOREANBOTS_TOKEN")?.to_string();
-    let client = AuthToken::new(token).ok().map(worker_client);
+    let client = env
+        .secret("KOREANBOTS_TOKEN")
+        .ok()
+        .and_then(|s| AuthToken::new(s.to_string()).ok())
+        .map(worker_client);
 
     worker_webhook_endpoint_with_config(&ctx, req, &config, move |payload| async move {
         let task = async move {
