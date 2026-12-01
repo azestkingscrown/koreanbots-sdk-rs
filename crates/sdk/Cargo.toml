@@ -16,14 +16,14 @@ all-features = true
 
 [features]
 default = []
-axum = ["dep:koreanbots-axum", "koreanbots-axum/axum", "koreanbots-axum/reqwest"]
-reqwest = ["dep:koreanbots-reqwest"]
+axum = ["dep:koreanbots-axum", "koreanbots-axum/axum"]
+reqwest = ["dep:koreanbots-reqwest", "koreanbots-axum?/reqwest"]
 worker = ["dep:koreanbots-worker"]
 widget-png = ["dep:koreanbots-widget-png"]
 
 [dependencies]
 koreanbots-core.workspace = true
 koreanbots-reqwest = { workspace = true, optional = true }
-koreanbots-axum = { path = "../axum", version = "0.2.0", optional = true, default-features = false }
+koreanbots-axum = { path = "../axum", version = "0.2.1", optional = true, default-features = false }
 koreanbots-worker = { workspace = true, optional = true }
 koreanbots-widget-png = { workspace = true, optional = true }

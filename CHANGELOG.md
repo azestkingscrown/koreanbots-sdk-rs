@@ -5,6 +5,15 @@ All notable changes to `koreanbots-sdk-rs` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.1] - 2026-12-01
+
+### Fixed
+- `koreanbots-widget-png`: fetching widgets no longer applies `WidgetOptions::scale` twice; rasterization now uses the scale already baked into the server SVG. System fonts are loaded once per process, and ID parameters accept `impl Into<ResourceId>`.
+- `koreanbots-core`: proactive rate limiting now clamps waits to `RetryConfig::max_backoff_ms` and tracks non-global limits per route, so one exhausted route no longer blocks unrelated endpoints.
+- `koreanbots-sdk`: the `axum` feature no longer enables `reqwest`; reqwest-backed Axum client re-exports require both features.
+- `koreanbots-reqwest`: `spawn_client_stats_updater` accepts numeric bot IDs via `impl Into<ResourceId>`.
+- `koreanbots-core`: documented and tested the verified `cdn.koreanbots.dev` avatar/icon URL scheme, including animated `a_...` hashes.
+
 ## [0.2.0] - 2026-12-01
 
 ### Added
@@ -39,5 +48,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`koreanbots-sdk`**:
   - Unified facade crate (`axum`, `reqwest`, `worker`) with `prelude`.
 
+[0.2.1]: https://github.com/azestkingscrown/koreanbots-sdk-rs/releases/tag/v0.2.1
 [0.2.0]: https://github.com/azestkingscrown/koreanbots-sdk-rs/releases/tag/v0.2.0
 [0.1.0]: https://github.com/azestkingscrown/koreanbots-sdk-rs/releases/tag/v0.1.0

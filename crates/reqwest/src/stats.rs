@@ -217,7 +217,7 @@ where
 /// error handler (or ignored when none is set).
 pub fn spawn_client_stats_updater<F>(
     client: KoreanbotsReqwestClient,
-    bot_id: impl Into<String>,
+    bot_id: impl Into<koreanbots_core::id::ResourceId>,
     config: StatsUpdaterConfig,
     collect: F,
 ) -> StatsUpdaterHandle
@@ -230,7 +230,7 @@ where
         let bot_id = bot_id.clone();
         async move {
             client
-                .update_bot_stats(bot_id.as_str(), &stats)
+                .update_bot_stats(bot_id, &stats)
                 .await
                 .map(|_| ())
                 .map_err(|err| err.to_string())
@@ -318,6 +318,17 @@ mod tests {
 
         handle.shutdown().await;
         assert_eq!(sent.lock().unwrap().len(), 3);
+    }
+
+    #[tokio::test]
+    async fn client_stats_updater_accepts_numeric_bot_ids() {
+        let handle = spawn_client_stats_updater(
+            crate::unauthenticated_reqwest_client(),
+            653_534_001_742_741_552u64,
+            StatsUpdaterConfig::new().with_initial_delay(Duration::from_secs(3_600)),
+            || BotStatsUpdate::servers(1),
+        );
+        handle.shutdown().await;
     }
 
     #[tokio::test(start_paused = true)]

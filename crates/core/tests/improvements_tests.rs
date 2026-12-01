@@ -146,6 +146,19 @@ fn model_url_helpers_follow_koreanbots_conventions() {
         Some("https://github.com/alice")
     );
 
+    let animated_server: Server =
+        serde_json::from_str(r#"{"id":"2","name":"Guild","icon":"a_iconhash"}"#).unwrap();
+    assert_eq!(
+        animated_server.icon_url().as_deref(),
+        Some("https://cdn.koreanbots.dev/icons/2/a_iconhash.webp")
+    );
+    let animated_user: User =
+        serde_json::from_str(r#"{"id":"3","username":"bob","avatar":"a_userhash"}"#).unwrap();
+    assert_eq!(
+        animated_user.avatar_url().as_deref(),
+        Some("https://cdn.koreanbots.dev/avatars/3/a_userhash.webp")
+    );
+
     let voted = VoteCheck {
         voted: true,
         last_vote: Some(1_700_000_000_000),
@@ -346,6 +359,123 @@ fn proactive_rate_limit_waits_for_reset_before_next_request() {
         assert_eq!(client.last_rate_limit().unwrap().remaining, Some(0));
         client.get_bot("1").await.unwrap();
         assert_eq!(client.last_rate_limit().unwrap().remaining, Some(9));
+    });
+
+    assert_eq!(*sleeps.lock().unwrap(), vec![5_000]);
+}
+
+#[test]
+fn proactive_rate_limit_clamps_reset_to_max_backoff() {
+    let transport = MockTransport::with_responses(vec![
+        json_resp(
+            200,
+            vec![
+                ("x-ratelimit-remaining", "0"),
+                ("x-ratelimit-reset", "1700100000"),
+            ],
+            r#"{"code":200,"version":2,"data":{"id":"1","name":"MyBot","votes":1}}"#,
+        ),
+        json_resp(
+            200,
+            vec![("x-ratelimit-remaining", "9")],
+            r#"{"code":200,"version":2,"data":{"id":"1","name":"MyBot","votes":1}}"#,
+        ),
+    ]);
+    let sleeper = RecordingSleeper::default();
+    let sleeps = Arc::clone(&sleeper.sleeps_ms);
+    let client = KoreanbotsClient::with_token(transport, AuthToken::new("tok").unwrap())
+        .with_retry(
+            sleeper,
+            RetryConfig {
+                max_retries: 0,
+                max_backoff_ms: 5_000,
+                ..RetryConfig::default()
+            },
+        )
+        .with_clock(FixedClock(1_700_000_000))
+        .with_proactive_rate_limit();
+
+    block_on_ready(async {
+        client.get_bot("1").await.unwrap();
+        client.get_bot("1").await.unwrap();
+    });
+
+    assert_eq!(*sleeps.lock().unwrap(), vec![5_000]);
+}
+
+#[test]
+fn non_global_route_limit_does_not_block_other_routes() {
+    let transport = MockTransport::with_responses(vec![
+        json_resp(
+            200,
+            vec![
+                ("x-ratelimit-remaining", "0"),
+                ("x-ratelimit-global", "false"),
+                ("x-ratelimit-reset", "1700000005"),
+            ],
+            r#"{"code":200,"version":2,"data":{"id":"1","name":"MyBot","votes":1}}"#,
+        ),
+        json_resp(
+            200,
+            vec![("x-ratelimit-remaining", "9")],
+            r#"{"code":200,"version":2,"data":{"id":"2","username":"user"}}"#,
+        ),
+    ]);
+    let sleeper = RecordingSleeper::default();
+    let sleeps = Arc::clone(&sleeper.sleeps_ms);
+    let client = KoreanbotsClient::with_token(transport, AuthToken::new("tok").unwrap())
+        .with_retry(
+            sleeper,
+            RetryConfig {
+                max_retries: 0,
+                ..RetryConfig::default()
+            },
+        )
+        .with_clock(FixedClock(1_700_000_000))
+        .with_proactive_rate_limit();
+
+    block_on_ready(async {
+        client.get_bot("1").await.unwrap();
+        client.get_user("2").await.unwrap();
+    });
+
+    assert!(sleeps.lock().unwrap().is_empty());
+}
+
+#[test]
+fn global_route_limit_still_blocks_other_routes() {
+    let transport = MockTransport::with_responses(vec![
+        json_resp(
+            200,
+            vec![
+                ("x-ratelimit-remaining", "0"),
+                ("x-ratelimit-global", "true"),
+                ("x-ratelimit-reset", "1700000005"),
+            ],
+            r#"{"code":200,"version":2,"data":{"id":"1","name":"MyBot","votes":1}}"#,
+        ),
+        json_resp(
+            200,
+            vec![("x-ratelimit-remaining", "9")],
+            r#"{"code":200,"version":2,"data":{"id":"2","username":"user"}}"#,
+        ),
+    ]);
+    let sleeper = RecordingSleeper::default();
+    let sleeps = Arc::clone(&sleeper.sleeps_ms);
+    let client = KoreanbotsClient::with_token(transport, AuthToken::new("tok").unwrap())
+        .with_retry(
+            sleeper,
+            RetryConfig {
+                max_retries: 0,
+                ..RetryConfig::default()
+            },
+        )
+        .with_clock(FixedClock(1_700_000_000))
+        .with_proactive_rate_limit();
+
+    block_on_ready(async {
+        client.get_bot("1").await.unwrap();
+        client.get_user("2").await.unwrap();
     });
 
     assert_eq!(*sleeps.lock().unwrap(), vec![5_000]);

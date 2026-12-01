@@ -61,16 +61,16 @@
 
 ```toml
 # 순수 WASM 코어만 사용
-koreanbots-sdk = "0.2"
+koreanbots-sdk = "0.2.1"
 
 # REST API 클라이언트 전용 (Tokio + reqwest, Axum/tower/웹후크 코드 미포함)
-koreanbots-sdk = { version = "0.2", features = ["reqwest"] }
+koreanbots-sdk = { version = "0.2.1", features = ["reqwest"] }
 
 # Tokio + Axum + reqwest (웹후크를 쓰는 일반 봇/서버 환경 권장)
-koreanbots-sdk = { version = "0.2", features = ["axum", "reqwest"] }
+koreanbots-sdk = { version = "0.2.1", features = ["axum", "reqwest"] }
 
 # Cloudflare Workers (wasm32-unknown-unknown)
-koreanbots-sdk = { version = "0.2", features = ["worker"] }
+koreanbots-sdk = { version = "0.2.1", features = ["worker"] }
 ```
 
 ### API 클라이언트 & Axum 웹후크 예제

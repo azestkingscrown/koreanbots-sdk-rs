@@ -4,7 +4,7 @@
 //! (`WorkerHttpClient` in `koreanbots-worker`), or any user-provided [`HttpClient`] + [`Sleeper`]
 //! implementation without pulling OS clocks or async runtimes into `koreanbots-core`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::future::Future;
 use std::sync::{Arc, Mutex};
@@ -66,6 +66,13 @@ pub struct RateLimitInfo {
     pub remaining: Option<u64>,
     pub reset_unix_secs: Option<u64>,
     pub global: bool,
+}
+
+#[derive(Debug, Default)]
+struct RateLimitState {
+    last: Option<RateLimitInfo>,
+    global: Option<RateLimitInfo>,
+    routes: HashMap<String, RateLimitInfo>,
 }
 
 impl RateLimitInfo {
@@ -270,7 +277,7 @@ pub struct KoreanbotsClient<H, S = NoopSleeper, K = NoopClock> {
     site_api_root: String,
     user_agent: String,
     retry: RetryConfig,
-    rate_limit_state: Arc<Mutex<Option<RateLimitInfo>>>,
+    rate_limit_state: Arc<Mutex<RateLimitState>>,
     proactive_rate_limit: bool,
 }
 
@@ -298,7 +305,7 @@ impl<H: HttpClient> KoreanbotsClient<H, NoopSleeper, NoopClock> {
                 max_retries: 0,
                 ..RetryConfig::default()
             },
-            rate_limit_state: Arc::new(Mutex::new(None)),
+            rate_limit_state: Arc::new(Mutex::new(RateLimitState::default())),
             proactive_rate_limit: false,
         }
     }
@@ -832,18 +839,20 @@ impl<H: HttpClient, S: Sleeper, K: Clock> KoreanbotsClient<H, S, K> {
     {
         let mut attempt: u8 = 0;
         loop {
+            let request = make_req();
+            let route = rate_limit_route_key(&request);
             if attempt == 0 {
-                self.wait_for_proactive_rate_limit().await;
+                self.wait_for_proactive_rate_limit(&route).await;
             }
 
             let resp = self
                 .http
-                .execute(make_req())
+                .execute(request)
                 .await
                 .map_err(KoreanbotsError::Transport)?;
 
             let rate_limit = RateLimitInfo::from_headers(&resp.headers);
-            self.record_rate_limit(rate_limit);
+            self.record_rate_limit(&route, rate_limit);
 
             if resp.status != 429 {
                 return Ok(resp);
@@ -867,30 +876,42 @@ impl<H: HttpClient, S: Sleeper, K: Clock> KoreanbotsClient<H, S, K> {
         }
     }
 
-    fn record_rate_limit(&self, info: RateLimitInfo) {
+    fn record_rate_limit(&self, route: &str, info: RateLimitInfo) {
         if let Ok(mut guard) = self.rate_limit_state.lock() {
-            *guard = Some(info);
+            guard.last = Some(info);
+            if info.global {
+                guard.global = Some(info);
+            } else {
+                guard.routes.insert(route.to_owned(), info);
+            }
         }
     }
 
-    async fn wait_for_proactive_rate_limit(&self) {
+    async fn wait_for_proactive_rate_limit(&self, route: &str) {
         if !self.proactive_rate_limit {
             return;
         }
-        let Some(info) = self.last_rate_limit() else {
-            return;
+        let info = {
+            let Ok(guard) = self.rate_limit_state.lock() else {
+                return;
+            };
+            match guard.global {
+                Some(info) if info.remaining == Some(0) => info,
+                _ => match guard.routes.get(route) {
+                    Some(info) if info.remaining == Some(0) => *info,
+                    _ => return,
+                },
+            }
         };
-        if info.remaining != Some(0) {
-            return;
-        }
         let (Some(reset), Some(now)) = (info.reset_unix_secs, self.clock.now_unix_secs()) else {
             return;
         };
         if reset > now {
-            let wait_ms = reset.saturating_sub(now).saturating_mul(1_000);
-            if wait_ms > 0 {
-                self.sleeper.sleep_ms(wait_ms).await;
-            }
+            let wait_ms = reset
+                .saturating_sub(now)
+                .saturating_mul(1_000)
+                .clamp(1, self.retry.max_backoff_ms.max(1));
+            self.sleeper.sleep_ms(wait_ms).await;
         }
     }
 }
@@ -963,11 +984,34 @@ impl<'a, H: HttpClient, S: Sleeper, K: Clock> MyBotHandle<'a, H, S, K> {
     }
 }
 
-fn lock_rate_limit(state: &Mutex<Option<RateLimitInfo>>) -> Option<RateLimitInfo> {
+fn lock_rate_limit(state: &Mutex<RateLimitState>) -> Option<RateLimitInfo> {
     match state.lock() {
-        Ok(guard) => *guard,
-        Err(poisoned) => *poisoned.into_inner(),
+        Ok(guard) => guard.last,
+        Err(poisoned) => poisoned.into_inner().last,
     }
+}
+
+/// Stable rate-limit bucket key: `METHOD /path` with numeric snowflakes templated.
+fn rate_limit_route_key(request: &HttpRequest) -> String {
+    let path = request.url.split(['?', '#']).next().unwrap_or(&request.url);
+    let path = match path.split_once("://") {
+        Some((_, rest)) => rest.find('/').map(|i| &rest[i..]).unwrap_or("/"),
+        None => path,
+    };
+
+    let mut key = String::from(request.method.as_str());
+    for segment in path.split('/').filter(|segment| !segment.is_empty()) {
+        key.push('/');
+        if segment.bytes().all(|b| b.is_ascii_digit()) {
+            key.push_str("{id}");
+        } else {
+            key.push_str(segment);
+        }
+    }
+    if key.len() == request.method.as_str().len() {
+        key.push('/');
+    }
+    key
 }
 
 fn resource_id<E>(id: impl Into<ResourceId>) -> Result<ResourceId, KoreanbotsError<E>> {

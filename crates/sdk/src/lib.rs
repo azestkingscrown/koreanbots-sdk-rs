@@ -53,7 +53,7 @@ pub mod prelude {
         unauthenticated_reqwest_client,
     };
 
-    #[cfg(feature = "axum")]
+    #[cfg(all(feature = "axum", feature = "reqwest"))]
     pub use crate::axum::{KoreanbotsAxumClient, axum_client, unauthenticated_axum_client};
 
     #[cfg(feature = "worker")]

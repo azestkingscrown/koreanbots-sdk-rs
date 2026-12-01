@@ -8,6 +8,10 @@ use serde_json::{Map, Value};
 /// Base URL of the Koreanbots website (bot/server/user pages).
 pub const KOREANBOTS_SITE_BASE: &str = "https://koreanbots.dev";
 /// Base URL of the Koreanbots asset CDN (avatars and server icons).
+///
+/// Verified against the official website: bot/user avatars are served from
+/// `avatars/{id}/{hash}.webp` and server icons from `icons/{id}/{hash}.webp`, including
+/// animated (`a_...`) hashes. The CDN redirects to Discord's CDN while keeping the extension.
 pub const KOREANBOTS_CDN_BASE: &str = "https://cdn.koreanbots.dev";
 /// Koreanbots vote cooldown in milliseconds (12 hours).
 pub const VOTE_COOLDOWN_MS: i64 = 12 * 60 * 60 * 1_000;
