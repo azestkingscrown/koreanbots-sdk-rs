@@ -21,6 +21,14 @@
   - **서버**: `get_server`, `search_servers`, `get_server_owners`, `check_server_vote`
   - **유저**: `get_user`
   - **위젯**: `bot_widget_url`, `server_widget_url`, `fetch_bot_widget_svg`, `fetch_server_widget_svg`
+  - **일관성**: 모든 REST 메서드에 HTTP 상태·메시지·레이트리밋 헤더를 함께 반환하는 `*_with_meta` 대응 메서드 제공
+- **편의 기능**:
+  - `ResourceId`로 `&str`, `String`, `u64`, `NonZeroU64` 스노우플레이크를 그대로 전달 (`serenity`/`twilight` 호환)
+  - `client.my_bot(id)`가 `get()`, `update_stats()`, `check_vote()`, `widget_url()`을 제공하는 `MyBotHandle` 반환
+  - 선택적 사전 레이트리밋(`with_proactive_rate_limit()`)으로 다음 호출 전 `x-ratelimit-reset`까지 대기
+  - 봇/유저/서버 조회용 선택적 인메모리 TTL 캐시(`CachedKoreanbotsClient`)
+  - 모델 URL 헬퍼(`Bot::page_url`, `Bot::avatar_url`, `Server::icon_url`, `User::github_url` 등)
+- **Axum 없는 REST 전용 사용**: `features = ["reqwest"]`만 켜면 `axum`, `tower`, 웹후크 코드 없이 reqwest/tokio 어댑터만 포함
 - **안전한 타입 및 오류 처리**:
   - API 호출부 `.unwrap()` 제로 — HTTP 상태 코드, 한국 디스코드 리스트의 `message`/`errors`, `x-ratelimit-*` 헤더를 구조화된 [`KoreanbotsError`](crates/core/src/client.rs)로 반환.
   - `Into<String>`을 수용하고 `Debug` 출력 시 마스킹되는 `AuthToken`.
@@ -36,9 +44,11 @@
 
 | 크레이트 / 예제 | MSRV | 설명 |
 | :--- | :--- | :--- |
-| [`crates/sdk`](crates/sdk) (`koreanbots-sdk`) | `1.85` | 최상위 파사드 크레이트 (`axum`, `reqwest`, `worker` 피처 + `prelude`) |
-| [`crates/core`](crates/core) (`koreanbots-core`) | `1.85` | `tokio`·`reqwest`·`SystemTime` 무의존 순수 WASM 코어 (`model`, `client`, `webhook`, `widget`) |
-| [`crates/axum`](crates/axum) (`koreanbots-axum`) | `1.88` | Axum `webhook_route`, `ReqwestHttpClient` (`rustls`), `TokioSleeper`, `SystemClock` |
+| [`crates/sdk`](crates/sdk) (`koreanbots-sdk`) | `1.85` | 최상위 파사드 크레이트 (`axum`, `reqwest`, `worker`, `widget-png` 피처 + `prelude`) |
+| [`crates/core`](crates/core) (`koreanbots-core`) | `1.85` | `tokio`·`reqwest`·`SystemTime` 무의존 순수 WASM 코어 (`model`, `client`, `cache`, `id`, `webhook`, `widget`) |
+| [`crates/reqwest`](crates/reqwest) (`koreanbots-reqwest`) | `1.85` | Tokio 어댑터: `ReqwestHttpClient` (30초 타임아웃, `rustls`), `TokioSleeper`, `SystemClock`, 통계 자동 전송기 |
+| [`crates/axum`](crates/axum) (`koreanbots-axum`) | `1.88` | Axum `webhook_route` 및 하위 호환용 reqwest 어댑터 재수출 |
+| [`crates/widget-png`](crates/widget-png) (`koreanbots-widget-png`) | `1.85` | `resvg` 기반 선택적 SVG → PNG 변환 (피처 `widget-png`) |
 | [`crates/worker`](crates/worker) (`koreanbots-worker`) | `1.91` | Cloudflare Workers WASM `worker_webhook_endpoint`, `!Send` `WorkerHttpClient`, `WorkerSleeper`, `WorkerClock` |
 | [`examples/bot-and-webhook`](examples/bot-and-webhook) | — | Tokio/Axum 환경 봇 서버 수 동기화 및 한디리 HTTP 웹후크 수신 예제 |
 | [`examples/cf-worker-webhook`](examples/cf-worker-webhook) | — | Cloudflare Workers(`#[event(fetch)]`) WASM 웹후크 수신 및 클라이언트 예제 |
@@ -51,13 +61,16 @@
 
 ```toml
 # 순수 WASM 코어만 사용
-koreanbots-sdk = "0.1"
+koreanbots-sdk = "0.2"
 
-# Tokio + Axum + reqwest (일반 봇/서버 환경 권장)
-koreanbots-sdk = { version = "0.1", features = ["axum", "reqwest"] }
+# REST API 클라이언트 전용 (Tokio + reqwest, Axum/tower/웹후크 코드 미포함)
+koreanbots-sdk = { version = "0.2", features = ["reqwest"] }
+
+# Tokio + Axum + reqwest (웹후크를 쓰는 일반 봇/서버 환경 권장)
+koreanbots-sdk = { version = "0.2", features = ["axum", "reqwest"] }
 
 # Cloudflare Workers (wasm32-unknown-unknown)
-koreanbots-sdk = { version = "0.1", features = ["worker"] }
+koreanbots-sdk = { version = "0.2", features = ["worker"] }
 ```
 
 ### API 클라이언트 & Axum 웹후크 예제

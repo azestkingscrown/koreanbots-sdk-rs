@@ -12,6 +12,8 @@
 //! - [`webhook`]: Constant-time `secret` verification, `GET /?secret=...` challenge handling, and
 //!   typed `POST` webhook event parsing (`HeartChange`, `ServerCountChange`)
 //! - [`widget`]: Bot/Server SVG widget and Koreanbots CDN image URL builders
+//! - [`id`]: [`id::ResourceId`] accepting strings, `u64`, and `NonZeroU64` Snowflakes
+//! - [`cache`]: Opt-in in-memory TTL cache for bot/user/server lookups
 //!
 //! # Example
 //! ```
@@ -39,7 +41,13 @@
 
 #![forbid(unsafe_code)]
 
+pub mod cache;
 pub mod client;
+pub mod id;
 pub mod model;
 pub mod webhook;
 pub mod widget;
+
+pub use cache::{CacheConfig, CachedKoreanbotsClient};
+pub use client::MyBotHandle;
+pub use id::ResourceId;

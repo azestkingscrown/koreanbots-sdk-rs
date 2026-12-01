@@ -1,4 +1,7 @@
-//! SVG widget URL and CDN image URL builders for Koreanbots.
+//! SVG widget URL builders for Koreanbots.
+//!
+//! CDN avatar/icon helpers live on the models instead: [`crate::model::Bot::avatar_url`],
+//! [`crate::model::Server::icon_url`], and [`crate::model::User::avatar_url`].
 
 use std::fmt::Write as _;
 

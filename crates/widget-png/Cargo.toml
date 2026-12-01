@@ -1,0 +1,20 @@
+[package]
+name = "koreanbots-widget-png"
+description = "Opt-in SVG -> PNG rasterization for Koreanbots bot and server widgets"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+readme.workspace = true
+documentation = "https://docs.rs/koreanbots-widget-png"
+rust-version = "1.85"
+keywords = ["koreanbots", "discord", "widget", "svg", "png"]
+categories = ["api-bindings", "multimedia::images", "web-programming"]
+
+[package.metadata.docs.rs]
+all-features = true
+
+[dependencies]
+koreanbots-core.workspace = true
+resvg = "0.50"
+thiserror.workspace = true

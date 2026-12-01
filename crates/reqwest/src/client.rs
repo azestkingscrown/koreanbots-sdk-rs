@@ -1,9 +1,16 @@
 //! `reqwest`-backed HTTP transport for [`koreanbots_core::client::KoreanbotsClient`].
 
 use std::collections::BTreeMap;
+use std::time::Duration;
 
 use koreanbots_core::client::{HttpClient, HttpMethod, HttpRequest, HttpResponse};
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
+
+/// Default request timeout applied by [`ReqwestHttpClient::new`] (30 seconds).
+///
+/// Mirrors the official JavaScript SDK, which aborts stalled Koreanbots API requests after 30
+/// seconds so a slow upstream cannot hang an async task forever.
+pub const DEFAULT_REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Errors produced by [`ReqwestHttpClient`].
 #[derive(Debug, thiserror::Error)]
@@ -18,6 +25,7 @@ pub enum ReqwestClientError {
 #[derive(Debug, Clone)]
 pub struct ReqwestHttpClient {
     client: reqwest::Client,
+    timeout: Option<Duration>,
 }
 
 impl Default for ReqwestHttpClient {
@@ -27,21 +35,41 @@ impl Default for ReqwestHttpClient {
 }
 
 impl ReqwestHttpClient {
-    /// Creates a new client with default `reqwest::Client` settings.
+    /// Creates a new client with a default 30-second request timeout.
     pub fn new() -> Self {
+        Self::with_timeout(DEFAULT_REQUEST_TIMEOUT)
+    }
+
+    /// Creates a new client with a custom request timeout.
+    pub fn with_timeout(timeout: Duration) -> Self {
+        let client = reqwest::Client::builder()
+            .timeout(timeout)
+            .build()
+            .unwrap_or_else(|_| reqwest::Client::new());
         Self {
-            client: reqwest::Client::new(),
+            client,
+            timeout: Some(timeout),
         }
     }
 
     /// Wraps an existing `reqwest::Client` (useful for custom timeouts or connection pools).
+    ///
+    /// The wrapped client keeps its own configuration, so [`Self::timeout`] returns `None`.
     pub fn from_client(client: reqwest::Client) -> Self {
-        Self { client }
+        Self {
+            client,
+            timeout: None,
+        }
     }
 
     /// Returns the underlying `reqwest::Client`.
     pub fn inner(&self) -> &reqwest::Client {
         &self.client
+    }
+
+    /// Returns the timeout configured by [`Self::new`]/[`Self::with_timeout`], if known.
+    pub fn timeout(&self) -> Option<Duration> {
+        self.timeout
     }
 }
 
@@ -86,5 +114,35 @@ impl HttpClient for ReqwestHttpClient {
             headers: resp_headers,
             body,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn new_uses_default_timeout_and_with_timeout_overrides() {
+        assert_eq!(
+            ReqwestHttpClient::new().timeout(),
+            Some(Duration::from_secs(30))
+        );
+        assert_eq!(
+            ReqwestHttpClient::with_timeout(Duration::from_secs(5)).timeout(),
+            Some(Duration::from_secs(5))
+        );
+        assert_eq!(
+            ReqwestHttpClient::default().timeout(),
+            Some(DEFAULT_REQUEST_TIMEOUT)
+        );
+    }
+
+    #[test]
+    fn custom_reqwest_client_keeps_its_own_timeout() {
+        let custom = reqwest::Client::builder()
+            .timeout(Duration::from_secs(7))
+            .build()
+            .unwrap();
+        assert_eq!(ReqwestHttpClient::from_client(custom).timeout(), None);
     }
 }

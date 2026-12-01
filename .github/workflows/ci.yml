@@ -24,6 +24,31 @@ jobs:
           components: rustfmt
       - run: cargo fmt --all -- --check
 
+  msrv:
+    name: MSRV (${{ matrix.rust }} - ${{ matrix.packages }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - rust: "1.85"
+            packages: "-p koreanbots-core -p koreanbots-reqwest -p koreanbots-widget-png"
+          - rust: "1.85"
+            packages: "-p koreanbots-sdk --no-default-features"
+          - rust: "1.85"
+            packages: "-p koreanbots-sdk --no-default-features --features reqwest"
+          - rust: "1.88"
+            packages: "-p koreanbots-axum"
+          - rust: "1.91"
+            packages: "-p koreanbots-worker"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ matrix.rust }}
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo check ${{ matrix.packages }}
+
   test:
     name: Test (Native & Feature Matrix)
     runs-on: ubuntu-latest
@@ -79,3 +104,4 @@ jobs:
           cargo doc --workspace --no-deps
           cargo doc --no-deps --all-features -p koreanbots-sdk
       - run: cargo package -p koreanbots-core
+      - run: cargo publish --dry-run -p koreanbots-core --allow-dirty

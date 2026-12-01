@@ -15,19 +15,21 @@ categories = ["api-bindings", "asynchronous", "web-programming::http-server"]
 all-features = true
 
 [features]
-default = ["reqwest"]
-reqwest = ["dep:reqwest"]
+default = ["axum", "reqwest"]
+axum = ["dep:axum"]
+reqwest = ["dep:koreanbots-reqwest"]
 
 [dependencies]
 koreanbots-core.workspace = true
-axum.workspace = true
+koreanbots-reqwest = { workspace = true, optional = true }
+axum = { workspace = true, optional = true }
 http.workspace = true
 serde_json.workspace = true
 tokio = { version = "1", features = ["rt", "time", "macros"] }
 thiserror.workspace = true
-reqwest = { workspace = true, optional = true }
 
 [dev-dependencies]
+axum.workspace = true
 http-body-util.workspace = true
 tokio.workspace = true
 tower.workspace = true

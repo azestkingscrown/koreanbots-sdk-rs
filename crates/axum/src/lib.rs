@@ -1,5 +1,10 @@
-//! Axum HTTP Webhook adapter, `TokioSleeper`, `SystemClock`, and optional `reqwest` client for
-//! [`koreanbots_core`].
+//! Axum HTTP Webhook adapter and optional native runtime re-exports for [`koreanbots_core`].
+//!
+//! # Features
+//! - `axum` (default): Axum webhook routes, `AxumWebhookConfig`, and body limits.
+//! - `reqwest` (default): re-exports [`koreanbots_reqwest`]'s `ReqwestHttpClient`,
+//!   `TokioSleeper`, `SystemClock`, and stats poster for backwards compatibility. Enabling only
+//!   `reqwest` keeps the Axum HTTP framework out of the dependency graph.
 //!
 //! # Webhook Spec Guarantees
 //! - `GET /?secret=<uuid>` responds with `200 OK` JSON `{"secret": "<uuid>"}` so Koreanbots
@@ -12,80 +17,67 @@
 #![forbid(unsafe_code)]
 
 #[cfg(feature = "reqwest")]
-pub mod client;
+pub use koreanbots_reqwest::{
+    DEFAULT_REQUEST_TIMEOUT, KoreanbotsReqwestClient, ReqwestClientError, ReqwestHttpClient,
+    StatsUpdaterConfig, StatsUpdaterHandle, SystemClock, TokioSleeper, spawn_client_stats_updater,
+    spawn_stats_updater,
+};
 
 #[cfg(feature = "reqwest")]
-pub use client::{ReqwestClientError, ReqwestHttpClient};
+use koreanbots_core::client::AuthToken;
 
+#[cfg(feature = "reqwest")]
+/// Convenience type alias for a Tokio + `reqwest` [`koreanbots_core::client::KoreanbotsClient`].
+pub type KoreanbotsAxumClient = KoreanbotsReqwestClient;
+
+#[cfg(feature = "reqwest")]
+/// Creates an authenticated [`KoreanbotsAxumClient`] with automatic `429` retries enabled.
+pub fn axum_client(token: AuthToken) -> KoreanbotsAxumClient {
+    koreanbots_reqwest::reqwest_client(token)
+}
+
+#[cfg(feature = "reqwest")]
+/// Creates an unauthenticated [`KoreanbotsAxumClient`] with automatic `429` retries enabled.
+pub fn unauthenticated_axum_client() -> KoreanbotsAxumClient {
+    koreanbots_reqwest::unauthenticated_reqwest_client()
+}
+
+#[cfg(feature = "axum")]
 use std::fmt::Display;
+#[cfg(feature = "axum")]
 use std::future::Future;
+#[cfg(feature = "axum")]
 use std::sync::Arc;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+#[cfg(feature = "axum")]
 use axum::body::{Body, to_bytes};
+#[cfg(feature = "axum")]
 use axum::extract::RawQuery;
+#[cfg(feature = "axum")]
 use axum::http::header::{CONTENT_LENGTH, CONTENT_TYPE};
+#[cfg(feature = "axum")]
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
+#[cfg(feature = "axum")]
 use axum::response::{IntoResponse, Response};
+#[cfg(feature = "axum")]
 use axum::routing::{MethodRouter, get};
-#[cfg(feature = "reqwest")]
-use koreanbots_core::client::{AuthToken, KoreanbotsClient, RetryConfig};
-use koreanbots_core::client::{Clock, Sleeper};
+#[cfg(feature = "axum")]
 use koreanbots_core::webhook::{
     HEADER_WEBHOOK_SECRET, WebhookError, WebhookOutcome, WebhookPayload, constant_time_eq,
     handle_challenge_query, handle_webhook_delivery,
 };
 
 /// Default maximum HTTP request body size accepted by the Axum webhook endpoint (1 MiB).
+#[cfg(feature = "axum")]
 pub const DEFAULT_MAX_BODY_BYTES: usize = 1024 * 1024;
 
-#[cfg(feature = "reqwest")]
-/// Convenience type alias for a Tokio + `reqwest` [`KoreanbotsClient`].
-pub type KoreanbotsAxumClient = KoreanbotsClient<ReqwestHttpClient, TokioSleeper, SystemClock>;
-
-#[cfg(feature = "reqwest")]
-/// Creates an authenticated [`KoreanbotsAxumClient`] with automatic `429` retries enabled.
-pub fn axum_client(token: AuthToken) -> KoreanbotsAxumClient {
-    KoreanbotsClient::with_token(ReqwestHttpClient::new(), token)
-        .with_retry(TokioSleeper, RetryConfig::default())
-        .with_clock(SystemClock)
-}
-
-#[cfg(feature = "reqwest")]
-/// Creates an unauthenticated [`KoreanbotsAxumClient`] with automatic `429` retries enabled.
-pub fn unauthenticated_axum_client() -> KoreanbotsAxumClient {
-    KoreanbotsClient::new(ReqwestHttpClient::new())
-        .with_retry(TokioSleeper, RetryConfig::default())
-        .with_clock(SystemClock)
-}
-
-/// Tokio-backed [`Sleeper`] for [`KoreanbotsClient::with_retry`].
-#[derive(Debug, Clone, Copy, Default)]
-pub struct TokioSleeper;
-
-impl Sleeper for TokioSleeper {
-    async fn sleep_ms(&self, millis: u64) {
-        tokio::time::sleep(Duration::from_millis(millis)).await;
-    }
-}
-
-/// System-clock [`Clock`] backed by [`SystemTime::now()`] for rate-limit reset calculations.
-#[derive(Debug, Clone, Copy, Default)]
-pub struct SystemClock;
-
-impl Clock for SystemClock {
-    fn now_unix_secs(&self) -> Option<u64> {
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .ok()
-            .map(|d| d.as_secs())
-    }
-}
-
+#[cfg(feature = "axum")]
 type SecretValidator = Arc<dyn Fn(Option<&str>) -> bool + Send + Sync>;
+#[cfg(feature = "axum")]
 type ChallengeHook = Arc<dyn Fn(&str) + Send + Sync>;
 
 /// Configuration options for Axum Koreanbots HTTP Webhook routes.
+#[cfg(feature = "axum")]
 #[derive(Clone)]
 pub struct AxumWebhookConfig {
     /// Maximum allowed HTTP request body size in bytes (default: 1 MiB).
@@ -94,6 +86,7 @@ pub struct AxumWebhookConfig {
     on_challenge: Option<ChallengeHook>,
 }
 
+#[cfg(feature = "axum")]
 impl Default for AxumWebhookConfig {
     fn default() -> Self {
         Self {
@@ -104,6 +97,7 @@ impl Default for AxumWebhookConfig {
     }
 }
 
+#[cfg(feature = "axum")]
 impl AxumWebhookConfig {
     pub fn new() -> Self {
         Self::default()
@@ -164,6 +158,7 @@ impl AxumWebhookConfig {
 ///     }),
 /// );
 /// ```
+#[cfg(feature = "axum")]
 pub fn webhook_route<F, Fut, TaskFut, E>(handler: F) -> MethodRouter
 where
     F: Fn(WebhookPayload) -> Fut + Clone + Send + Sync + 'static,
@@ -176,6 +171,7 @@ where
 
 /// Builds an Axum [`MethodRouter`] handling both `GET /?secret=...` verification challenges and
 /// `POST /` Koreanbots webhook deliveries using the supplied [`AxumWebhookConfig`].
+#[cfg(feature = "axum")]
 pub fn webhook_route_with_config<F, Fut, TaskFut, E>(
     config: AxumWebhookConfig,
     handler: F,

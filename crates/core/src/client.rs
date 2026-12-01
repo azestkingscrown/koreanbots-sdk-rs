@@ -1,15 +1,17 @@
 //! Runtime-independent, `!Send`-compatible Koreanbots API v2 REST client.
 //!
-//! Works seamlessly on Tokio (`ReqwestHttpClient` in `koreanbots-axum`), Cloudflare Workers
+//! Works seamlessly on Tokio (`ReqwestHttpClient` in `koreanbots-reqwest`), Cloudflare Workers
 //! (`WorkerHttpClient` in `koreanbots-worker`), or any user-provided [`HttpClient`] + [`Sleeper`]
 //! implementation without pulling OS clocks or async runtimes into `koreanbots-core`.
 
 use std::collections::BTreeMap;
 use std::fmt;
 use std::future::Future;
+use std::sync::{Arc, Mutex};
 
 use serde::de::DeserializeOwned;
 
+use crate::id::ResourceId;
 use crate::model::{ApiResponse, Bot, BotStatsUpdate, PaginatedList, Server, User, VoteCheck};
 use crate::widget::{
     BotWidgetType, ServerWidgetType, WidgetError, WidgetOptions, bot_widget_url, server_widget_url,
@@ -268,6 +270,8 @@ pub struct KoreanbotsClient<H, S = NoopSleeper, K = NoopClock> {
     site_api_root: String,
     user_agent: String,
     retry: RetryConfig,
+    rate_limit_state: Arc<Mutex<Option<RateLimitInfo>>>,
+    proactive_rate_limit: bool,
 }
 
 impl<H: HttpClient> KoreanbotsClient<H, NoopSleeper, NoopClock> {
@@ -294,6 +298,8 @@ impl<H: HttpClient> KoreanbotsClient<H, NoopSleeper, NoopClock> {
                 max_retries: 0,
                 ..RetryConfig::default()
             },
+            rate_limit_state: Arc::new(Mutex::new(None)),
+            proactive_rate_limit: false,
         }
     }
 }
@@ -316,6 +322,8 @@ impl<H, S, K> KoreanbotsClient<H, S, K> {
             site_api_root: self.site_api_root,
             user_agent: self.user_agent,
             retry,
+            rate_limit_state: self.rate_limit_state,
+            proactive_rate_limit: self.proactive_rate_limit,
         }
     }
 
@@ -330,7 +338,24 @@ impl<H, S, K> KoreanbotsClient<H, S, K> {
             site_api_root: self.site_api_root,
             user_agent: self.user_agent,
             retry: self.retry,
+            rate_limit_state: self.rate_limit_state,
+            proactive_rate_limit: self.proactive_rate_limit,
         }
+    }
+
+    /// Enables proactive rate limiting: when a response reports `x-ratelimit-remaining: 0`, the
+    /// next request waits until `x-ratelimit-reset` before sending instead of provoking a `429`.
+    ///
+    /// A real [`Clock`] must be configured (e.g. `SystemClock` in `koreanbots-reqwest`) for the
+    /// reset timestamp to be converted into a wait duration.
+    pub fn with_proactive_rate_limit(mut self) -> Self {
+        self.proactive_rate_limit = true;
+        self
+    }
+
+    /// Returns the most recently observed rate-limit metadata, if any request has completed.
+    pub fn last_rate_limit(&self) -> Option<RateLimitInfo> {
+        crate::client::lock_rate_limit(&self.rate_limit_state)
     }
 
     /// Switches to Koreanbots beta (`https://beta.koreanbots.dev/api/v2`).
@@ -362,37 +387,82 @@ impl<H, S, K> KoreanbotsClient<H, S, K> {
     pub fn bot_widget_url(
         &self,
         widget_type: BotWidgetType,
-        bot_id: &str,
+        bot_id: impl Into<ResourceId>,
         options: WidgetOptions,
     ) -> Result<String, WidgetError> {
-        bot_widget_url(&self.site_api_root, widget_type, bot_id, options)
+        let bot_id = bot_id.into();
+        bot_widget_url(&self.site_api_root, widget_type, bot_id.as_str(), options)
     }
 
     /// Builds a server SVG widget URL without making an HTTP request.
     pub fn server_widget_url(
         &self,
         widget_type: ServerWidgetType,
-        server_id: &str,
+        server_id: impl Into<ResourceId>,
         options: WidgetOptions,
     ) -> Result<String, WidgetError> {
-        server_widget_url(&self.site_api_root, widget_type, server_id, options)
+        let server_id = server_id.into();
+        server_widget_url(
+            &self.site_api_root,
+            widget_type,
+            server_id.as_str(),
+            options,
+        )
+    }
+
+    /// Binds this client to `bot_id`, returning a [`MyBotHandle`] for simpler self-bot calls.
+    pub fn my_bot(&self, bot_id: impl Into<ResourceId>) -> MyBotHandle<'_, H, S, K> {
+        MyBotHandle {
+            client: self,
+            bot_id: bot_id.into(),
+        }
+    }
+}
+
+impl<H, S, K: Clock> KoreanbotsClient<H, S, K> {
+    /// Returns the configured [`Clock`]'s current UNIX time in seconds, if available.
+    ///
+    /// Useful for cache freshness checks without pulling an OS clock into `koreanbots-core`.
+    pub fn now_unix_secs(&self) -> Option<u64> {
+        self.clock.now_unix_secs()
     }
 }
 
 impl<H: HttpClient, S: Sleeper, K: Clock> KoreanbotsClient<H, S, K> {
     /// Fetches bot details (`GET /v2/bots/{bot_id}`).
-    pub async fn get_bot(&self, bot_id: &str) -> Result<Bot, KoreanbotsError<H::Error>> {
+    pub async fn get_bot(
+        &self,
+        bot_id: impl Into<ResourceId>,
+    ) -> Result<Bot, KoreanbotsError<H::Error>> {
         self.get_bot_with_meta(bot_id).await.map(|r| r.data)
     }
 
     /// Fetches bot details along with HTTP status and rate-limit headers.
     pub async fn get_bot_with_meta(
         &self,
-        bot_id: &str,
+        bot_id: impl Into<ResourceId>,
     ) -> Result<ApiResult<Bot>, KoreanbotsError<H::Error>> {
-        validate_id(bot_id)?;
-        self.request_data(HttpMethod::Get, &format!("/bots/{bot_id}"), None, false)
-            .await
+        let bot_id = resource_id(bot_id)?;
+        self.request_data(
+            HttpMethod::Get,
+            &format!("/bots/{}", bot_id.as_str()),
+            None,
+            false,
+        )
+        .await
+    }
+
+    /// Searches bots by query (`GET /v2/search/bots?query=...&page=...`) with response metadata.
+    pub async fn search_bots_with_meta(
+        &self,
+        query: &str,
+        page: Option<u32>,
+    ) -> Result<ApiResult<PaginatedList<Bot>>, KoreanbotsError<H::Error>> {
+        let mut path = format!("/search/bots?query={}", url_encode(query));
+        if let Some(p) = page {
+            path.push_str(&format!("&page={p}"));
+        }
+        self.request_data(HttpMethod::Get, &path, None, false).await
     }
 
     /// Searches bots by query (`GET /v2/search/bots?query=...&page=...`).
@@ -401,13 +471,21 @@ impl<H: HttpClient, S: Sleeper, K: Clock> KoreanbotsClient<H, S, K> {
         query: &str,
         page: Option<u32>,
     ) -> Result<PaginatedList<Bot>, KoreanbotsError<H::Error>> {
-        let mut path = format!("/search/bots?query={}", url_encode(query));
-        if let Some(p) = page {
-            path.push_str(&format!("&page={p}"));
-        }
-        self.request_data(HttpMethod::Get, &path, None, false)
+        self.search_bots_with_meta(query, page)
             .await
             .map(|r| r.data)
+    }
+
+    /// Fetches the bot heart ranking list (`GET /v2/list/bots/votes?page=...`) with metadata.
+    pub async fn get_bot_votes_list_with_meta(
+        &self,
+        page: Option<u32>,
+    ) -> Result<ApiResult<PaginatedList<Bot>>, KoreanbotsError<H::Error>> {
+        let path = match page {
+            Some(p) => format!("/list/bots/votes?page={p}"),
+            None => "/list/bots/votes".to_owned(),
+        };
+        self.request_data(HttpMethod::Get, &path, None, false).await
     }
 
     /// Fetches the bot heart ranking list (`GET /v2/list/bots/votes?page=...`).
@@ -415,38 +493,50 @@ impl<H: HttpClient, S: Sleeper, K: Clock> KoreanbotsClient<H, S, K> {
         &self,
         page: Option<u32>,
     ) -> Result<PaginatedList<Bot>, KoreanbotsError<H::Error>> {
-        let path = match page {
-            Some(p) => format!("/list/bots/votes?page={p}"),
-            None => "/list/bots/votes".to_owned(),
-        };
-        self.request_data(HttpMethod::Get, &path, None, false)
+        self.get_bot_votes_list_with_meta(page)
             .await
             .map(|r| r.data)
+    }
+
+    /// Fetches newly registered bots (`GET /v2/list/bots/new`) with metadata.
+    pub async fn get_new_bots_with_meta(
+        &self,
+    ) -> Result<ApiResult<PaginatedList<Bot>>, KoreanbotsError<H::Error>> {
+        self.request_data(HttpMethod::Get, "/list/bots/new", None, false)
+            .await
     }
 
     /// Fetches newly registered bots (`GET /v2/list/bots/new`).
     pub async fn get_new_bots(&self) -> Result<PaginatedList<Bot>, KoreanbotsError<H::Error>> {
-        self.request_data(HttpMethod::Get, "/list/bots/new", None, false)
-            .await
-            .map(|r| r.data)
+        self.get_new_bots_with_meta().await.map(|r| r.data)
     }
 
-    /// Checks whether a user voted for `bot_id` in the last 12 hours (`GET /v2/bots/{bot_id}/vote`).
-    pub async fn check_bot_vote(
+    /// Checks whether a user voted for `bot_id` in the last 12 hours with response metadata.
+    pub async fn check_bot_vote_with_meta(
         &self,
-        bot_id: &str,
-        user_id: &str,
-    ) -> Result<VoteCheck, KoreanbotsError<H::Error>> {
-        validate_id(bot_id)?;
-        validate_id(user_id)?;
+        bot_id: impl Into<ResourceId>,
+        user_id: impl Into<ResourceId>,
+    ) -> Result<ApiResult<VoteCheck>, KoreanbotsError<H::Error>> {
+        let bot_id = resource_id(bot_id)?;
+        let user_id = resource_id(user_id)?;
         self.request_data(
             HttpMethod::Get,
-            &format!("/bots/{bot_id}/vote?userID={user_id}"),
+            &format!("/bots/{}/vote?userID={}", bot_id.as_str(), user_id.as_str()),
             None,
             true,
         )
         .await
-        .map(|r| r.data)
+    }
+
+    /// Checks whether a user voted for `bot_id` in the last 12 hours.
+    pub async fn check_bot_vote(
+        &self,
+        bot_id: impl Into<ResourceId>,
+        user_id: impl Into<ResourceId>,
+    ) -> Result<VoteCheck, KoreanbotsError<H::Error>> {
+        self.check_bot_vote_with_meta(bot_id, user_id)
+            .await
+            .map(|r| r.data)
     }
 
     /// Updates bot server and/or shard counts (`POST /v2/bots/{bot_id}/stats`).
@@ -455,10 +545,10 @@ impl<H: HttpClient, S: Sleeper, K: Clock> KoreanbotsClient<H, S, K> {
     /// online when called at least once every 48 hours.
     pub async fn update_bot_stats(
         &self,
-        bot_id: &str,
+        bot_id: impl Into<ResourceId>,
         stats: &BotStatsUpdate,
     ) -> Result<ApiResult<()>, KoreanbotsError<H::Error>> {
-        validate_id(bot_id)?;
+        let bot_id = resource_id(bot_id)?;
         if stats.servers.is_none() && stats.shards.is_none() {
             return Err(KoreanbotsError::EmptyStatsUpdate);
         }
@@ -466,7 +556,7 @@ impl<H: HttpClient, S: Sleeper, K: Clock> KoreanbotsClient<H, S, K> {
         let (status, rate_limit, envelope) = self
             .execute_json_envelope::<serde_json::Value>(
                 HttpMethod::Post,
-                &format!("/bots/{bot_id}/stats"),
+                &format!("/bots/{}/stats", bot_id.as_str()),
                 Some(body),
                 true,
             )
@@ -479,17 +569,40 @@ impl<H: HttpClient, S: Sleeper, K: Clock> KoreanbotsClient<H, S, K> {
         })
     }
 
-    /// Fetches server details (`GET /v2/servers/{server_id}`).
-    pub async fn get_server(&self, server_id: &str) -> Result<Server, KoreanbotsError<H::Error>> {
-        validate_id(server_id)?;
+    /// Fetches server details (`GET /v2/servers/{server_id}`) with metadata.
+    pub async fn get_server_with_meta(
+        &self,
+        server_id: impl Into<ResourceId>,
+    ) -> Result<ApiResult<Server>, KoreanbotsError<H::Error>> {
+        let server_id = resource_id(server_id)?;
         self.request_data(
             HttpMethod::Get,
-            &format!("/servers/{server_id}"),
+            &format!("/servers/{}", server_id.as_str()),
             None,
             false,
         )
         .await
-        .map(|r| r.data)
+    }
+
+    /// Fetches server details (`GET /v2/servers/{server_id}`).
+    pub async fn get_server(
+        &self,
+        server_id: impl Into<ResourceId>,
+    ) -> Result<Server, KoreanbotsError<H::Error>> {
+        self.get_server_with_meta(server_id).await.map(|r| r.data)
+    }
+
+    /// Searches servers by query (`GET /v2/search/servers?query=...&page=...`) with metadata.
+    pub async fn search_servers_with_meta(
+        &self,
+        query: &str,
+        page: Option<u32>,
+    ) -> Result<ApiResult<PaginatedList<Server>>, KoreanbotsError<H::Error>> {
+        let mut path = format!("/search/servers?query={}", url_encode(query));
+        if let Some(p) = page {
+            path.push_str(&format!("&page={p}"));
+        }
+        self.request_data(HttpMethod::Get, &path, None, false).await
     }
 
     /// Searches servers by query (`GET /v2/search/servers?query=...&page=...`).
@@ -498,62 +611,96 @@ impl<H: HttpClient, S: Sleeper, K: Clock> KoreanbotsClient<H, S, K> {
         query: &str,
         page: Option<u32>,
     ) -> Result<PaginatedList<Server>, KoreanbotsError<H::Error>> {
-        let mut path = format!("/search/servers?query={}", url_encode(query));
-        if let Some(p) = page {
-            path.push_str(&format!("&page={p}"));
-        }
-        self.request_data(HttpMethod::Get, &path, None, false)
+        self.search_servers_with_meta(query, page)
             .await
             .map(|r| r.data)
+    }
+
+    /// Fetches server administrators/owners with metadata.
+    pub async fn get_server_owners_with_meta(
+        &self,
+        server_id: impl Into<ResourceId>,
+    ) -> Result<ApiResult<Vec<User>>, KoreanbotsError<H::Error>> {
+        let server_id = resource_id(server_id)?;
+        self.request_data(
+            HttpMethod::Get,
+            &format!("/servers/{}/owners", server_id.as_str()),
+            None,
+            false,
+        )
+        .await
     }
 
     /// Fetches server administrators/owners (`GET /v2/servers/{server_id}/owners`).
     pub async fn get_server_owners(
         &self,
-        server_id: &str,
+        server_id: impl Into<ResourceId>,
     ) -> Result<Vec<User>, KoreanbotsError<H::Error>> {
-        validate_id(server_id)?;
-        self.request_data(
-            HttpMethod::Get,
-            &format!("/servers/{server_id}/owners"),
-            None,
-            false,
-        )
-        .await
-        .map(|r| r.data)
+        self.get_server_owners_with_meta(server_id)
+            .await
+            .map(|r| r.data)
     }
 
-    /// Checks whether a user voted for `server_id` in the last 12 hours (`GET /v2/servers/{server_id}/vote`).
-    pub async fn check_server_vote(
+    /// Checks whether a user voted for `server_id` in the last 12 hours with metadata.
+    pub async fn check_server_vote_with_meta(
         &self,
-        server_id: &str,
-        user_id: &str,
-    ) -> Result<VoteCheck, KoreanbotsError<H::Error>> {
-        validate_id(server_id)?;
-        validate_id(user_id)?;
+        server_id: impl Into<ResourceId>,
+        user_id: impl Into<ResourceId>,
+    ) -> Result<ApiResult<VoteCheck>, KoreanbotsError<H::Error>> {
+        let server_id = resource_id(server_id)?;
+        let user_id = resource_id(user_id)?;
         self.request_data(
             HttpMethod::Get,
-            &format!("/servers/{server_id}/vote?userID={user_id}"),
+            &format!(
+                "/servers/{}/vote?userID={}",
+                server_id.as_str(),
+                user_id.as_str()
+            ),
             None,
             true,
         )
         .await
-        .map(|r| r.data)
+    }
+
+    /// Checks whether a user voted for `server_id` in the last 12 hours.
+    pub async fn check_server_vote(
+        &self,
+        server_id: impl Into<ResourceId>,
+        user_id: impl Into<ResourceId>,
+    ) -> Result<VoteCheck, KoreanbotsError<H::Error>> {
+        self.check_server_vote_with_meta(server_id, user_id)
+            .await
+            .map(|r| r.data)
+    }
+
+    /// Fetches a Koreanbots user profile (`GET /v2/users/{user_id}`) with metadata.
+    pub async fn get_user_with_meta(
+        &self,
+        user_id: impl Into<ResourceId>,
+    ) -> Result<ApiResult<User>, KoreanbotsError<H::Error>> {
+        let user_id = resource_id(user_id)?;
+        self.request_data(
+            HttpMethod::Get,
+            &format!("/users/{}", user_id.as_str()),
+            None,
+            false,
+        )
+        .await
     }
 
     /// Fetches a Koreanbots user profile (`GET /v2/users/{user_id}`).
-    pub async fn get_user(&self, user_id: &str) -> Result<User, KoreanbotsError<H::Error>> {
-        validate_id(user_id)?;
-        self.request_data(HttpMethod::Get, &format!("/users/{user_id}"), None, false)
-            .await
-            .map(|r| r.data)
+    pub async fn get_user(
+        &self,
+        user_id: impl Into<ResourceId>,
+    ) -> Result<User, KoreanbotsError<H::Error>> {
+        self.get_user_with_meta(user_id).await.map(|r| r.data)
     }
 
     /// Fetches the raw SVG document for a bot widget.
     pub async fn fetch_bot_widget_svg(
         &self,
         widget_type: BotWidgetType,
-        bot_id: &str,
+        bot_id: impl Into<ResourceId>,
         options: WidgetOptions,
     ) -> Result<String, KoreanbotsError<H::Error>> {
         let url = self.bot_widget_url(widget_type, bot_id, options)?;
@@ -564,7 +711,7 @@ impl<H: HttpClient, S: Sleeper, K: Clock> KoreanbotsClient<H, S, K> {
     pub async fn fetch_server_widget_svg(
         &self,
         widget_type: ServerWidgetType,
-        server_id: &str,
+        server_id: impl Into<ResourceId>,
         options: WidgetOptions,
     ) -> Result<String, KoreanbotsError<H::Error>> {
         let url = self.server_widget_url(widget_type, server_id, options)?;
@@ -685,17 +832,23 @@ impl<H: HttpClient, S: Sleeper, K: Clock> KoreanbotsClient<H, S, K> {
     {
         let mut attempt: u8 = 0;
         loop {
+            if attempt == 0 {
+                self.wait_for_proactive_rate_limit().await;
+            }
+
             let resp = self
                 .http
                 .execute(make_req())
                 .await
                 .map_err(KoreanbotsError::Transport)?;
 
+            let rate_limit = RateLimitInfo::from_headers(&resp.headers);
+            self.record_rate_limit(rate_limit);
+
             if resp.status != 429 {
                 return Ok(resp);
             }
 
-            let rate_limit = RateLimitInfo::from_headers(&resp.headers);
             if attempt >= self.retry.max_retries {
                 return Err(KoreanbotsError::RateLimited(Box::new(RateLimitDetail {
                     rate_limit,
@@ -713,6 +866,114 @@ impl<H: HttpClient, S: Sleeper, K: Clock> KoreanbotsClient<H, S, K> {
             attempt += 1;
         }
     }
+
+    fn record_rate_limit(&self, info: RateLimitInfo) {
+        if let Ok(mut guard) = self.rate_limit_state.lock() {
+            *guard = Some(info);
+        }
+    }
+
+    async fn wait_for_proactive_rate_limit(&self) {
+        if !self.proactive_rate_limit {
+            return;
+        }
+        let Some(info) = self.last_rate_limit() else {
+            return;
+        };
+        if info.remaining != Some(0) {
+            return;
+        }
+        let (Some(reset), Some(now)) = (info.reset_unix_secs, self.clock.now_unix_secs()) else {
+            return;
+        };
+        if reset > now {
+            let wait_ms = reset.saturating_sub(now).saturating_mul(1_000);
+            if wait_ms > 0 {
+                self.sleeper.sleep_ms(wait_ms).await;
+            }
+        }
+    }
+}
+
+/// Handle binding a [`KoreanbotsClient`] to the caller's own bot ID.
+///
+/// Created by [`KoreanbotsClient::my_bot`].
+#[derive(Debug, Clone)]
+pub struct MyBotHandle<'a, H, S = NoopSleeper, K = NoopClock> {
+    client: &'a KoreanbotsClient<H, S, K>,
+    bot_id: ResourceId,
+}
+
+impl<'a, H, S, K> MyBotHandle<'a, H, S, K> {
+    /// Returns the bound bot ID.
+    pub fn id(&self) -> &str {
+        self.bot_id.as_str()
+    }
+
+    /// Returns the bound bot ID as a [`ResourceId`].
+    pub fn resource_id(&self) -> &ResourceId {
+        &self.bot_id
+    }
+
+    /// Returns the underlying client.
+    pub fn client(&self) -> &'a KoreanbotsClient<H, S, K> {
+        self.client
+    }
+
+    /// Builds a bot SVG widget URL for this bot without making an HTTP request.
+    pub fn widget_url(
+        &self,
+        widget_type: BotWidgetType,
+        options: WidgetOptions,
+    ) -> Result<String, WidgetError> {
+        self.client
+            .bot_widget_url(widget_type, self.bot_id.clone(), options)
+    }
+}
+
+impl<'a, H: HttpClient, S: Sleeper, K: Clock> MyBotHandle<'a, H, S, K> {
+    /// Fetches this bot's details.
+    pub async fn get(&self) -> Result<Bot, KoreanbotsError<H::Error>> {
+        self.client.get_bot(self.bot_id.clone()).await
+    }
+
+    /// Fetches this bot's details with HTTP status and rate-limit metadata.
+    pub async fn get_with_meta(&self) -> Result<ApiResult<Bot>, KoreanbotsError<H::Error>> {
+        self.client.get_bot_with_meta(self.bot_id.clone()).await
+    }
+
+    /// Updates this bot's server and/or shard counts.
+    pub async fn update_stats(
+        &self,
+        stats: &BotStatsUpdate,
+    ) -> Result<ApiResult<()>, KoreanbotsError<H::Error>> {
+        self.client
+            .update_bot_stats(self.bot_id.clone(), stats)
+            .await
+    }
+
+    /// Checks whether `user_id` voted for this bot in the last 12 hours.
+    pub async fn check_vote(
+        &self,
+        user_id: impl Into<ResourceId>,
+    ) -> Result<VoteCheck, KoreanbotsError<H::Error>> {
+        self.client
+            .check_bot_vote(self.bot_id.clone(), user_id)
+            .await
+    }
+}
+
+fn lock_rate_limit(state: &Mutex<Option<RateLimitInfo>>) -> Option<RateLimitInfo> {
+    match state.lock() {
+        Ok(guard) => *guard,
+        Err(poisoned) => *poisoned.into_inner(),
+    }
+}
+
+fn resource_id<E>(id: impl Into<ResourceId>) -> Result<ResourceId, KoreanbotsError<E>> {
+    let id = id.into();
+    validate_id(id.as_str())?;
+    Ok(id)
 }
 
 fn compute_backoff_ms(

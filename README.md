@@ -21,6 +21,14 @@ Designed as a clean replacement for legacy blocking-only wrappers — covering B
   - **Servers**: `get_server`, `search_servers`, `get_server_owners`, `check_server_vote`
   - **Users**: `get_user`
   - **Widgets**: `bot_widget_url`, `server_widget_url`, `fetch_bot_widget_svg`, `fetch_server_widget_svg`
+  - **Consistency**: every REST method has a `*_with_meta` counterpart exposing HTTP status, message, and rate-limit headers
+- **Ergonomic Helpers**:
+  - `ResourceId` accepts `&str`, `String`, `u64`, and `NonZeroU64` Snowflakes (`serenity`/`twilight` compatible)
+  - `client.my_bot(id)` returns a `MyBotHandle` for `get()`, `update_stats()`, `check_vote()`, and `widget_url()`
+  - Opt-in proactive rate limiting (`with_proactive_rate_limit()`) waits for `x-ratelimit-reset` before the next call
+  - Optional in-memory TTL cache (`CachedKoreanbotsClient`) for bot/user/server lookups
+  - Model URL helpers (`Bot::page_url`, `Bot::avatar_url`, `Server::icon_url`, `User::github_url`, …)
+- **REST without Axum**: `features = ["reqwest"]` pulls only the reqwest/tokio adapter — no `axum`, `tower`, or webhook code
 - **Resilient Type & Error Design**:
   - Zero `.unwrap()` panics on API calls; structured [`KoreanbotsError`](crates/core/src/client.rs) exposing HTTP status, Koreanbots `message`/`errors`, and `x-ratelimit-*` headers.
   - Flexible `AuthToken` accepting any `Into<String>` with redacted `Debug` output.
@@ -36,9 +44,11 @@ Designed as a clean replacement for legacy blocking-only wrappers — covering B
 
 | Crate / Example | MSRV | Description |
 | :--- | :--- | :--- |
-| [`crates/sdk`](crates/sdk) (`koreanbots-sdk`) | `1.85` | Top-level facade crate (`axum`, `reqwest`, `worker` features + `prelude`) |
-| [`crates/core`](crates/core) (`koreanbots-core`) | `1.85` | Pure runtime-independent, WASM-ready core (`model`, `client`, `webhook`, `widget`) |
-| [`crates/axum`](crates/axum) (`koreanbots-axum`) | `1.88` | Axum `webhook_route`, `ReqwestHttpClient` (`rustls`), `TokioSleeper`, `SystemClock` |
+| [`crates/sdk`](crates/sdk) (`koreanbots-sdk`) | `1.85` | Top-level facade crate (`axum`, `reqwest`, `worker`, `widget-png` features + `prelude`) |
+| [`crates/core`](crates/core) (`koreanbots-core`) | `1.85` | Pure runtime-independent, WASM-ready core (`model`, `client`, `cache`, `id`, `webhook`, `widget`) |
+| [`crates/reqwest`](crates/reqwest) (`koreanbots-reqwest`) | `1.85` | Tokio adapter: `ReqwestHttpClient` (30 s timeout, `rustls`), `TokioSleeper`, `SystemClock`, stats auto-poster |
+| [`crates/axum`](crates/axum) (`koreanbots-axum`) | `1.88` | Axum `webhook_route` plus re-exports of the reqwest adapter for backward compatibility |
+| [`crates/widget-png`](crates/widget-png) (`koreanbots-widget-png`) | `1.85` | Opt-in SVG → PNG rasterization via `resvg` (feature `widget-png`) |
 | [`crates/worker`](crates/worker) (`koreanbots-worker`) | `1.91` | Cloudflare Workers WASM `worker_webhook_endpoint`, `!Send` `WorkerHttpClient`, `WorkerSleeper`, `WorkerClock` |
 | [`examples/bot-and-webhook`](examples/bot-and-webhook) | — | Tokio/Axum example bot syncing stats & receiving Koreanbots HTTP Webhooks |
 | [`examples/cf-worker-webhook`](examples/cf-worker-webhook) | — | Cloudflare Workers (`#[event(fetch)]`) WASM webhook receiver & client example |
@@ -51,13 +61,16 @@ Designed as a clean replacement for legacy blocking-only wrappers — covering B
 
 ```toml
 # Pure WASM-ready core only
-koreanbots-sdk = "0.1"
+koreanbots-sdk = "0.2"
 
-# Tokio + Axum + reqwest (recommended for standard bots/servers)
-koreanbots-sdk = { version = "0.1", features = ["axum", "reqwest"] }
+# REST API client only (Tokio + reqwest, no Axum/tower/webhook code)
+koreanbots-sdk = { version = "0.2", features = ["reqwest"] }
+
+# Tokio + Axum + reqwest (recommended for standard bots/servers with webhooks)
+koreanbots-sdk = { version = "0.2", features = ["axum", "reqwest"] }
 
 # Cloudflare Workers (wasm32-unknown-unknown)
-koreanbots-sdk = { version = "0.1", features = ["worker"] }
+koreanbots-sdk = { version = "0.2", features = ["worker"] }
 ```
 
 ### API Client & Axum Webhook Example

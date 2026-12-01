@@ -5,14 +5,41 @@ use std::ops::{BitAnd, BitOr, BitOrAssign};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::{Map, Value};
 
+/// Base URL of the Koreanbots website (bot/server/user pages).
+pub const KOREANBOTS_SITE_BASE: &str = "https://koreanbots.dev";
+/// Base URL of the Koreanbots asset CDN (avatars and server icons).
+pub const KOREANBOTS_CDN_BASE: &str = "https://cdn.koreanbots.dev";
+/// Koreanbots vote cooldown in milliseconds (12 hours).
+pub const VOTE_COOLDOWN_MS: i64 = 12 * 60 * 60 * 1_000;
+
+fn cdn_asset_url(kind: &str, id: &str, hash: &str, size: Option<u16>) -> String {
+    let mut url = format!("{KOREANBOTS_CDN_BASE}/{kind}/{id}/{hash}.webp");
+    if let Some(size) = size {
+        url.push_str(&format!("?size={size}"));
+    }
+    url
+}
+
+fn non_empty(value: Option<&str>) -> Option<&str> {
+    value.filter(|s| !s.is_empty())
+}
+
+fn discord_invite(code: &str) -> String {
+    if code.starts_with("https://") || code.starts_with("http://") {
+        code.to_owned()
+    } else {
+        format!("https://discord.com/invite/{code}")
+    }
+}
+
 macro_rules! define_flags {
-    ($name:ident, $doc:expr, $($flag:ident = $val:expr),+ $(,)?) => {
+    ($name:ident, $doc:expr, $($(#[$meta:meta])* $flag:ident = $val:expr),+ $(,)?) => {
         #[doc = $doc]
         #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
         pub struct $name(pub u64);
 
         impl $name {
-            $(pub const $flag: Self = Self($val);)+
+            $($(#[$meta])* pub const $flag: Self = Self($val);)+
 
             pub const fn empty() -> Self {
                 Self(0)
@@ -96,12 +123,14 @@ define_flags!(
     "Koreanbots bot badge flags.",
     GENERAL = 0,
     OFFICIAL = 1 << 0,
+    /// Reserved bit not listed in the public Koreanbots API documentation (internal use).
     RESERVED = 1 << 1,
     TRUSTED = 1 << 2,
     PARTNERED = 1 << 3,
     VERIFIED = 1 << 4,
     PREMIUM = 1 << 5,
     HACKATHON = 1 << 6,
+    /// Private bot bit not listed in the public API documentation (internal use).
     PRIVATE = 1 << 7,
 );
 
@@ -110,6 +139,7 @@ define_flags!(
     "Koreanbots server badge flags.",
     GENERAL = 0,
     OFFICIAL = 1 << 0,
+    /// Reserved bit not listed in the public Koreanbots API documentation (internal use).
     RESERVED = 1 << 1,
     TRUSTED = 1 << 2,
     PARTNERED = 1 << 3,
@@ -593,6 +623,47 @@ pub struct Bot {
     pub extra: Map<String, Value>,
 }
 
+impl Bot {
+    /// Returns the Koreanbots bot page URL, preferring the `vanity` slug when present.
+    pub fn page_url(&self) -> String {
+        let slug = non_empty(self.vanity.as_deref()).unwrap_or(&self.id);
+        format!("{KOREANBOTS_SITE_BASE}/bots/{slug}")
+    }
+
+    /// Returns the bot avatar URL served from the Koreanbots CDN, if an avatar hash is present.
+    ///
+    /// Animated (`a_...`) and static hashes are both served as `.webp` by the CDN.
+    pub fn avatar_url(&self) -> Option<String> {
+        self.avatar
+            .as_deref()
+            .filter(|hash| !hash.is_empty())
+            .map(|hash| cdn_asset_url("avatars", &self.id, hash, None))
+    }
+
+    /// Returns the bot avatar URL at a requested CDN size (e.g. `256`), if present.
+    pub fn avatar_url_with_size(&self, size: u16) -> Option<String> {
+        self.avatar
+            .as_deref()
+            .filter(|hash| !hash.is_empty())
+            .map(|hash| cdn_asset_url("avatars", &self.id, hash, Some(size)))
+    }
+
+    /// Returns the Discord invite URL for the bot, if the API exposes an invite code.
+    pub fn discord_invite_url(&self) -> Option<String> {
+        non_empty(self.discord.as_deref()).map(discord_invite)
+    }
+
+    /// Returns the bot's website URL, if present.
+    pub fn website_url(&self) -> Option<&str> {
+        non_empty(self.web.as_deref())
+    }
+
+    /// Returns the bot's GitHub repository URL, if present.
+    pub fn github_repository_url(&self) -> Option<&str> {
+        non_empty(self.git.as_deref())
+    }
+}
+
 /// A custom emoji belonging to a Discord server listed on Koreanbots.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 pub struct ServerEmoji {
@@ -645,6 +716,39 @@ pub struct Server {
     pub extra: Map<String, Value>,
 }
 
+impl Server {
+    /// Returns the Koreanbots server page URL, preferring the `vanity` slug when present.
+    pub fn page_url(&self) -> String {
+        let slug = non_empty(self.vanity.as_deref()).unwrap_or(&self.id);
+        format!("{KOREANBOTS_SITE_BASE}/servers/{slug}")
+    }
+
+    /// Returns the server icon URL served from the Koreanbots CDN, if an icon hash is present.
+    ///
+    /// Animated (`a_...`) and static hashes are both served as `.webp` by the CDN.
+    pub fn icon_url(&self) -> Option<String> {
+        self.icon
+            .as_deref()
+            .filter(|hash| !hash.is_empty())
+            .map(|hash| cdn_asset_url("icons", &self.id, hash, None))
+    }
+
+    /// Returns the server icon URL at a requested CDN size (e.g. `256`), if present.
+    pub fn icon_url_with_size(&self, size: u16) -> Option<String> {
+        self.icon
+            .as_deref()
+            .filter(|hash| !hash.is_empty())
+            .map(|hash| cdn_asset_url("icons", &self.id, hash, Some(size)))
+    }
+
+    /// Returns the Discord invite URL for the server (`invite` first, then `vanity`).
+    pub fn invite_url(&self) -> Option<String> {
+        non_empty(self.invite.as_deref())
+            .or_else(|| non_empty(self.vanity.as_deref()))
+            .map(discord_invite)
+    }
+}
+
 /// A Koreanbots user profile.
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 pub struct User {
@@ -669,6 +773,36 @@ pub struct User {
     pub extra: Map<String, Value>,
 }
 
+impl User {
+    /// Returns the Koreanbots user page URL.
+    pub fn page_url(&self) -> String {
+        format!("{KOREANBOTS_SITE_BASE}/users/{}", self.id)
+    }
+
+    /// Returns the user avatar URL served from the Koreanbots CDN, if an avatar hash is present.
+    ///
+    /// Animated (`a_...`) and static hashes are both served as `.webp` by the CDN.
+    pub fn avatar_url(&self) -> Option<String> {
+        self.avatar
+            .as_deref()
+            .filter(|hash| !hash.is_empty())
+            .map(|hash| cdn_asset_url("avatars", &self.id, hash, None))
+    }
+
+    /// Returns the user avatar URL at a requested CDN size (e.g. `256`), if present.
+    pub fn avatar_url_with_size(&self, size: u16) -> Option<String> {
+        self.avatar
+            .as_deref()
+            .filter(|hash| !hash.is_empty())
+            .map(|hash| cdn_asset_url("avatars", &self.id, hash, Some(size)))
+    }
+
+    /// Returns the user's GitHub profile URL, if present.
+    pub fn github_url(&self) -> Option<String> {
+        non_empty(self.github.as_deref()).map(|name| format!("https://github.com/{name}"))
+    }
+}
+
 /// Response returned by `GET /bots/{id}/vote` or `GET /servers/{id}/vote`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 pub struct VoteCheck {
@@ -677,6 +811,21 @@ pub struct VoteCheck {
     /// UNIX epoch timestamp (milliseconds or 0 if never voted) of the last recorded vote.
     #[serde(rename = "lastVote", default)]
     pub last_vote: Option<i64>,
+}
+
+impl VoteCheck {
+    /// Returns the UNIX-millisecond timestamp when the next vote becomes available.
+    ///
+    /// Returns `None` when the user has not voted in the current cooldown window (a vote is
+    /// available immediately).
+    pub fn next_vote_at_ms(&self) -> Option<i64> {
+        if !self.voted {
+            return None;
+        }
+        self.last_vote
+            .filter(|last| *last > 0)
+            .map(|last| last.saturating_add(VOTE_COOLDOWN_MS))
+    }
 }
 
 /// Payload for `POST /v2/bots/{id}/stats`.

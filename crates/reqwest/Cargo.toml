@@ -1,0 +1,24 @@
+[package]
+name = "koreanbots-reqwest"
+description = "reqwest HTTP transport, Tokio sleeper/clock, and stats auto-poster for koreanbots-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+readme.workspace = true
+documentation = "https://docs.rs/koreanbots-reqwest"
+rust-version = "1.85"
+keywords = ["koreanbots", "discord", "reqwest", "tokio", "api"]
+categories = ["api-bindings", "asynchronous", "web-programming::http-client"]
+
+[package.metadata.docs.rs]
+all-features = true
+
+[dependencies]
+koreanbots-core.workspace = true
+reqwest.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["test-util"] }
