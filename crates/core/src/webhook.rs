@@ -8,6 +8,7 @@
 //!    Koreanbots requires a `2xx` status code with an **empty response body**; returning a `4xx`
 //!    status or a non-empty body immediately disables the webhook.
 
+use std::fmt;
 use std::future::Future;
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -199,9 +200,19 @@ impl WebhookPayload {
 }
 
 /// JSON response body expected by Koreanbots during `GET /?secret=...` challenge verification.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+///
+/// The `secret` field is redacted in [`fmt::Debug`] output.
+#[derive(Clone, PartialEq, Eq, Deserialize, Serialize)]
 pub struct WebhookChallengeResponse {
     pub secret: String,
+}
+
+impl fmt::Debug for WebhookChallengeResponse {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("WebhookChallengeResponse")
+            .field("secret", &"[REDACTED]")
+            .finish()
+    }
 }
 
 /// Errors produced while validating or dispatching Koreanbots webhook requests.

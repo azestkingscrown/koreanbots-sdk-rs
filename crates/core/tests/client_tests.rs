@@ -353,3 +353,85 @@ fn all_rest_endpoints_auth_guards_and_exhausted_rate_limits() {
             .starts_with("https://beta.koreanbots.dev/api/widget/servers/boost/100.svg")
     );
 }
+
+#[test]
+fn http_request_and_response_debug_redact_sensitive_headers() {
+    let mut headers = BTreeMap::new();
+    headers.insert("authorization".to_owned(), "tok_lower_secret".to_owned());
+    headers.insert("Authorization".to_owned(), "tok_mixed_secret".to_owned());
+    headers.insert(
+        "proxy-authorization".to_owned(),
+        "proxy_secret_value".to_owned(),
+    );
+    headers.insert("cookie".to_owned(), "session=cookie_secret".to_owned());
+    headers.insert("secret".to_owned(), "webhook_secret_value".to_owned());
+    headers.insert("x-api-key".to_owned(), "api_key_secret_value".to_owned());
+    headers.insert("user-agent".to_owned(), "koreanbots-sdk-test".to_owned());
+    headers.insert("accept".to_owned(), "application/json".to_owned());
+
+    let req = HttpRequest {
+        method: HttpMethod::Get,
+        url: "https://koreanbots.dev/api/v2/bots/123456".to_owned(),
+        headers,
+        body: None,
+    };
+
+    for dbg in [format!("{req:?}"), format!("{req:#?}")] {
+        for leaked in [
+            "tok_lower_secret",
+            "tok_mixed_secret",
+            "proxy_secret_value",
+            "cookie_secret",
+            "webhook_secret_value",
+            "api_key_secret_value",
+        ] {
+            assert!(!dbg.contains(leaked), "leaked `{leaked}` in: {dbg}");
+        }
+        assert!(dbg.contains("[REDACTED]"), "missing [REDACTED] in: {dbg}");
+        assert!(dbg.contains("koreanbots-sdk-test"));
+        assert!(dbg.contains("application/json"));
+    }
+
+    let transport = MockTransport::with_responses(vec![json_resp(
+        200,
+        vec![],
+        r#"{"code":200,"version":2,"data":{"id":"123456","name":"TestBot","flags":0,"lib":"serenity"}}"#,
+    )]);
+    let captured = Arc::clone(&transport.requests);
+    let client =
+        KoreanbotsClient::with_token(transport, AuthToken::new("kb_super_secret_token").unwrap());
+
+    block_on_ready(async move {
+        let bot = client.get_bot("123456").await.unwrap();
+        assert_eq!(bot.id, "123456");
+    });
+
+    let recorded = captured.lock().unwrap();
+    assert_eq!(recorded.len(), 1);
+    let sent = &recorded[0];
+    assert_eq!(
+        sent.headers.get("authorization").map(String::as_str),
+        Some("kb_super_secret_token")
+    );
+    for dbg in [format!("{sent:?}"), format!("{sent:#?}")] {
+        assert!(!dbg.contains("kb_super_secret_token"));
+        assert!(dbg.contains("[REDACTED]"));
+    }
+
+    let mut resp_headers = BTreeMap::new();
+    resp_headers.insert("set-cookie".to_owned(), "sid=resp_cookie_secret".to_owned());
+    resp_headers.insert("authorization".to_owned(), "resp_auth_secret".to_owned());
+    resp_headers.insert("x-ratelimit-remaining".to_owned(), "42".to_owned());
+    let resp = HttpResponse {
+        status: 200,
+        headers: resp_headers,
+        body: Vec::new(),
+    };
+    for dbg in [format!("{resp:?}"), format!("{resp:#?}")] {
+        assert!(!dbg.contains("resp_cookie_secret"));
+        assert!(!dbg.contains("resp_auth_secret"));
+        assert!(dbg.contains("[REDACTED]"));
+        assert!(dbg.contains("x-ratelimit-remaining"));
+        assert!(dbg.contains("42"));
+    }
+}
