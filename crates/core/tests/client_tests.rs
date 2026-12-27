@@ -82,7 +82,9 @@ fn block_on_ready<F: std::future::Future>(fut: F) -> F::Output {
 fn token_validation_and_redacted_debug() {
     assert!(AuthToken::new("").is_err());
     assert!(AuthToken::new("bad\ntoken").is_err());
+    assert!("".parse::<AuthToken>().is_err());
     let tok = AuthToken::new("super-secret-token").unwrap();
+    assert_eq!("super-secret-token".parse::<AuthToken>().unwrap(), tok);
     let dbg = format!("{tok:?}");
     assert!(!dbg.contains("super-secret-token"));
     assert_eq!(dbg, "AuthToken([REDACTED])");

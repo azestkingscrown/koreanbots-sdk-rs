@@ -7,6 +7,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::future::Future;
+use std::str::FromStr;
 use std::sync::{Arc, Mutex};
 
 use serde::de::DeserializeOwned;
@@ -227,6 +228,13 @@ impl TryFrom<String> for AuthToken {
 impl TryFrom<&str> for AuthToken {
     type Error = TokenError;
     fn try_from(value: &str) -> Result<Self, Self::Error> {
+        Self::new(value)
+    }
+}
+
+impl FromStr for AuthToken {
+    type Err = TokenError;
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
         Self::new(value)
     }
 }
