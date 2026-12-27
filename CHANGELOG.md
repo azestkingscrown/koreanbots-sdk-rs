@@ -5,6 +5,19 @@ All notable changes to `koreanbots-sdk-rs` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.0] - 2026-12-27
+
+### Security
+- `koreanbots-core`: introduced `HttpHeaders` with automatic `Debug` redaction (`"[REDACTED]"`) for sensitive headers (`authorization`, `proxy-authorization`, `cookie`, `set-cookie`, `secret`, `x-api-key`) across `HttpHeaders`, `HttpRequest`, `HttpResponse`, and header iterators (`HttpHeadersIter`, `HttpHeadersIntoIter`). Direct `Debug` formatting of `request.headers` or `response.headers` can no longer leak Koreanbots API tokens.
+- `koreanbots-core`: redacted `WebhookChallengeResponse::secret` in `Debug` output while preserving `.secret` access and JSON serialization.
+- `koreanbots-reqwest`: marked sensitive outgoing headers with `HeaderValue::set_sensitive(true)` using `HttpHeaders::is_sensitive_name`.
+
+### Changed
+- **Breaking** (`koreanbots-core`): replaced `BTreeMap<String, String>` with `HttpHeaders` on `HttpRequest::headers`, `HttpResponse::headers`, and `RateLimitInfo::from_headers`. Header names are normalized to ASCII lowercase on insertion and lookup, and `HttpHeaders` deliberately does not implement `Deref<Target = BTreeMap<String, String>>` to prevent bypassing redaction or normalization.
+
+### Added
+- `koreanbots-core`: implemented `FromStr` for `AuthToken` alongside `TryFrom<&str>` (satisfies Rust 1.101's `clippy::try_from_instead_of_from_str` lint without breaking changes).
+
 ## [0.2.1] - 2026-12-01
 
 ### Fixed
@@ -48,6 +61,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`koreanbots-sdk`**:
   - Unified facade crate (`axum`, `reqwest`, `worker`) with `prelude`.
 
+[0.3.0]: https://github.com/azestkingscrown/koreanbots-sdk-rs/releases/tag/v0.3.0
 [0.2.1]: https://github.com/azestkingscrown/koreanbots-sdk-rs/releases/tag/v0.2.1
 [0.2.0]: https://github.com/azestkingscrown/koreanbots-sdk-rs/releases/tag/v0.2.0
 [0.1.0]: https://github.com/azestkingscrown/koreanbots-sdk-rs/releases/tag/v0.1.0

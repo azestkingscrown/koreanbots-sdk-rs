@@ -134,11 +134,11 @@ where
 
 #[cfg(test)]
 mod tests {
-    use std::collections::{BTreeMap, VecDeque};
+    use std::collections::VecDeque;
     use std::num::NonZeroU64;
     use std::sync::Mutex;
 
-    use koreanbots_core::client::{HttpRequest, HttpResponse};
+    use koreanbots_core::client::{HttpHeaders, HttpRequest, HttpResponse};
 
     use super::*;
 
@@ -168,7 +168,7 @@ mod tests {
                 .expect("queued mock response");
             Ok(HttpResponse {
                 status: 200,
-                headers: BTreeMap::new(),
+                headers: HttpHeaders::new(),
                 body: body.into_bytes(),
             })
         }

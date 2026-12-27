@@ -1,9 +1,7 @@
 //! Cloudflare Workers (`worker::Fetch`) HTTP transport for
 //! [`koreanbots_core::client::KoreanbotsClient`].
 
-use std::collections::BTreeMap;
-
-use koreanbots_core::client::{HttpClient, HttpMethod, HttpRequest, HttpResponse};
+use koreanbots_core::client::{HttpClient, HttpHeaders, HttpMethod, HttpRequest, HttpResponse};
 use wasm_bindgen::JsValue;
 use worker::{Fetch, Headers, Method, Request, RequestInit};
 
@@ -61,9 +59,9 @@ impl HttpClient for WorkerHttpClient {
         let mut resp = Fetch::Request(req).send().await?;
         let status = resp.status_code();
 
-        let mut resp_headers = BTreeMap::new();
+        let mut resp_headers = HttpHeaders::new();
         for (k, v) in resp.headers().entries() {
-            resp_headers.insert(k.to_ascii_lowercase(), v);
+            resp_headers.insert(k, v);
         }
 
         let body = resp.bytes().await?;
