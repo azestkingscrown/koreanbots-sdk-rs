@@ -31,7 +31,7 @@ Designed as a clean replacement for legacy blocking-only wrappers — covering B
 - **REST without Axum**: `features = ["reqwest"]` pulls only the reqwest/tokio adapter — no `axum`, `tower`, or webhook code
 - **Resilient Type & Error Design**:
   - Zero `.unwrap()` panics on API calls; structured [`KoreanbotsError`](crates/core/src/client.rs) exposing HTTP status, Koreanbots `message`/`errors`, and `x-ratelimit-*` headers.
-  - Flexible `AuthToken` accepting any `Into<String>` with redacted `Debug` output.
+  - Flexible `AuthToken` (`Into<String>`, `FromStr`) with redacted `Debug` output across `AuthToken`, `HttpHeaders`/`HttpRequest`/`HttpResponse`, and `WebhookChallengeResponse`.
   - Lossless `Bot`/`Server`/`User` models handling both string Snowflake IDs and expanded nested objects (`OwnerRef`, `BotRef`, `ServerRef`), plus bitflags (`UserFlags`, `BotFlags`, `ServerFlags`).
   - Automatic `429` backoff retry via `!Send`-compatible [`Sleeper`](crates/core/src/client.rs) and [`Clock`](crates/core/src/client.rs) traits.
 - **First-Class HTTP Webhook Support**:

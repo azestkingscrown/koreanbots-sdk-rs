@@ -31,7 +31,7 @@
 - **Axum 없는 REST 전용 사용**: `features = ["reqwest"]`만 켜면 `axum`, `tower`, 웹후크 코드 없이 reqwest/tokio 어댑터만 포함
 - **안전한 타입 및 오류 처리**:
   - API 호출부 `.unwrap()` 제로 — HTTP 상태 코드, 한국 디스코드 리스트의 `message`/`errors`, `x-ratelimit-*` 헤더를 구조화된 [`KoreanbotsError`](crates/core/src/client.rs)로 반환.
-  - `Into<String>`을 수용하고 `Debug` 출력 시 마스킹되는 `AuthToken`.
+  - `Into<String>`·`FromStr`을 지원하는 `AuthToken`, 그리고 `AuthToken`·`HttpHeaders`/`HttpRequest`/`HttpResponse`·`WebhookChallengeResponse` 전반의 민감 정보 `Debug` 마스킹.
   - 문자열 ID와 중첩 객체가 혼재하는 응답을 무손실 역직렬화(`OwnerRef`, `BotRef`, `ServerRef`)하며 `UserFlags`, `BotFlags`, `ServerFlags` 비트플래그 제공.
   - `!Send` 호환 [`Sleeper`](crates/core/src/client.rs) 및 [`Clock`](crates/core/src/client.rs) 트레이트를 통한 `429` 자동 백오프 재시도.
 - **완전한 HTTP 웹후크 지원**:
