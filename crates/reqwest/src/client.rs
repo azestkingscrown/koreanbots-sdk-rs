@@ -1,9 +1,8 @@
 //! `reqwest`-backed HTTP transport for [`koreanbots_core::client::KoreanbotsClient`].
 
-use std::collections::BTreeMap;
 use std::time::Duration;
 
-use koreanbots_core::client::{HttpClient, HttpMethod, HttpRequest, HttpResponse};
+use koreanbots_core::client::{HttpClient, HttpHeaders, HttpMethod, HttpRequest, HttpResponse};
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 
 /// Default request timeout applied by [`ReqwestHttpClient::new`] (30 seconds).
@@ -94,10 +93,10 @@ impl HttpClient for ReqwestHttpClient {
 
         let resp = builder.send().await?;
         let status = resp.status().as_u16();
-        let mut resp_headers = BTreeMap::new();
+        let mut resp_headers = HttpHeaders::new();
         for (k, v) in resp.headers() {
             if let Ok(val) = v.to_str() {
-                resp_headers.insert(k.as_str().to_ascii_lowercase(), val.to_owned());
+                resp_headers.insert(k.as_str(), val);
             }
         }
         let body = resp.bytes().await?.to_vec();
@@ -110,21 +109,14 @@ impl HttpClient for ReqwestHttpClient {
     }
 }
 
-fn is_sensitive_header(name: &HeaderName) -> bool {
-    matches!(
-        name.as_str(),
-        "authorization" | "proxy-authorization" | "cookie" | "set-cookie" | "secret" | "x-api-key"
-    )
-}
-
-fn build_header_map(headers: BTreeMap<String, String>) -> Result<HeaderMap, ReqwestClientError> {
+fn build_header_map(headers: HttpHeaders) -> Result<HeaderMap, ReqwestClientError> {
     let mut header_map = HeaderMap::new();
     for (name, value) in headers {
         let h_name = HeaderName::from_bytes(name.as_bytes())
             .map_err(|e| ReqwestClientError::InvalidHeader(e.to_string()))?;
         let mut h_val = HeaderValue::from_str(&value)
             .map_err(|e| ReqwestClientError::InvalidHeader(e.to_string()))?;
-        if is_sensitive_header(&h_name) {
+        if HttpHeaders::is_sensitive_name(h_name.as_str()) {
             h_val.set_sensitive(true);
         }
         header_map.insert(h_name, h_val);
@@ -163,18 +155,18 @@ mod tests {
 
     #[test]
     fn build_header_map_marks_sensitive_headers() {
-        let mut raw = BTreeMap::new();
-        raw.insert("authorization".to_owned(), "kb_lower_secret".to_owned());
-        raw.insert("Authorization".to_owned(), "kb_mixed_secret".to_owned());
-        raw.insert("secret".to_owned(), "whsec_value".to_owned());
-        raw.insert("x-api-key".to_owned(), "api_key_value".to_owned());
-        raw.insert("user-agent".to_owned(), "koreanbots-sdk-test".to_owned());
+        let mut raw = HttpHeaders::new();
+        raw.insert("authorization", "kb_lower_secret");
+        raw.insert("Authorization", "kb_mixed_secret");
+        raw.insert("secret", "whsec_value");
+        raw.insert("x-api-key", "api_key_value");
+        raw.insert("user-agent", "koreanbots-sdk-test");
 
         let map = build_header_map(raw).unwrap();
 
         let auth = map.get("authorization").unwrap();
         assert!(auth.is_sensitive());
-        assert_eq!(auth.to_str().unwrap(), "kb_lower_secret");
+        assert_eq!(auth.to_str().unwrap(), "kb_mixed_secret");
 
         let secret = map.get("secret").unwrap();
         assert!(secret.is_sensitive());
@@ -195,8 +187,8 @@ mod tests {
         assert!(!dbg.contains("api_key_value"));
         assert!(dbg.contains("koreanbots-sdk-test"));
 
-        let mut mixed_only = BTreeMap::new();
-        mixed_only.insert("Authorization".to_owned(), "kb_only_mixed".to_owned());
+        let mut mixed_only = HttpHeaders::new();
+        mixed_only.insert("Authorization", "kb_only_mixed");
         let mixed_map = build_header_map(mixed_only).unwrap();
         let mixed_auth = mixed_map.get("authorization").unwrap();
         assert!(mixed_auth.is_sensitive());

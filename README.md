@@ -61,16 +61,16 @@ Designed as a clean replacement for legacy blocking-only wrappers — covering B
 
 ```toml
 # Pure WASM-ready core only
-koreanbots-sdk = "0.2.1"
+koreanbots-sdk = "0.3.0"
 
 # REST API client only (Tokio + reqwest, no Axum/tower/webhook code)
-koreanbots-sdk = { version = "0.2.1", features = ["reqwest"] }
+koreanbots-sdk = { version = "0.3.0", features = ["reqwest"] }
 
 # Tokio + Axum + reqwest (recommended for standard bots/servers with webhooks)
-koreanbots-sdk = { version = "0.2.1", features = ["axum", "reqwest"] }
+koreanbots-sdk = { version = "0.3.0", features = ["axum", "reqwest"] }
 
 # Cloudflare Workers (wasm32-unknown-unknown)
-koreanbots-sdk = { version = "0.2.1", features = ["worker"] }
+koreanbots-sdk = { version = "0.3.0", features = ["worker"] }
 ```
 
 ### API Client & Axum Webhook Example

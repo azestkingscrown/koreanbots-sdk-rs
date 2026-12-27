@@ -4,7 +4,7 @@
 //! (`WorkerHttpClient` in `koreanbots-worker`), or any user-provided [`HttpClient`] + [`Sleeper`]
 //! implementation without pulling OS clocks or async runtimes into `koreanbots-core`.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, btree_map};
 use std::fmt;
 use std::future::Future;
 use std::str::FromStr;
@@ -43,73 +43,251 @@ impl HttpMethod {
     }
 }
 
+/// Case-insensitive HTTP header map with automatic `Debug` redaction for sensitive headers.
+///
+/// Header names are normalized to ASCII lowercase on insertion and lookup. Values for sensitive
+/// headers (`authorization`, `proxy-authorization`, `cookie`, `set-cookie`, `secret`, and
+/// `x-api-key`) are replaced with `"[REDACTED]"` in [`fmt::Debug`] output (including iterator
+/// debug output).
+///
+/// Deliberately does not implement `Deref` to `BTreeMap` so callers cannot accidentally bypass
+/// `Debug` redaction or case normalization.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct HttpHeaders {
+    inner: BTreeMap<String, String>,
+}
+
+impl HttpHeaders {
+    /// Creates an empty header map.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Returns `true` if `name` is treated as a sensitive header and redacted in `Debug` output.
+    pub fn is_sensitive_name(name: &str) -> bool {
+        name.eq_ignore_ascii_case("authorization")
+            || name.eq_ignore_ascii_case("proxy-authorization")
+            || name.eq_ignore_ascii_case("cookie")
+            || name.eq_ignore_ascii_case("set-cookie")
+            || name.eq_ignore_ascii_case("secret")
+            || name.eq_ignore_ascii_case("x-api-key")
+    }
+
+    /// Inserts or replaces a header, normalizing `name` to ASCII lowercase.
+    pub fn insert(&mut self, name: impl Into<String>, value: impl Into<String>) -> Option<String> {
+        let mut key = name.into();
+        key.make_ascii_lowercase();
+        self.inner.insert(key, value.into())
+    }
+
+    /// Looks up a header value case-insensitively.
+    pub fn get(&self, name: &str) -> Option<&str> {
+        if name.bytes().any(|b| b.is_ascii_uppercase()) {
+            let key = name.to_ascii_lowercase();
+            self.inner.get(&key).map(String::as_str)
+        } else {
+            self.inner.get(name).map(String::as_str)
+        }
+    }
+
+    /// Returns `true` if a header with `name` exists (case-insensitive).
+    pub fn contains_key(&self, name: &str) -> bool {
+        self.get(name).is_some()
+    }
+
+    /// Removes a header by name (case-insensitive) and returns its previous value, if present.
+    pub fn remove(&mut self, name: &str) -> Option<String> {
+        if name.bytes().any(|b| b.is_ascii_uppercase()) {
+            let key = name.to_ascii_lowercase();
+            self.inner.remove(&key)
+        } else {
+            self.inner.remove(name)
+        }
+    }
+
+    /// Returns the number of headers in the map.
+    pub fn len(&self) -> usize {
+        self.inner.len()
+    }
+
+    /// Returns `true` if the map contains no headers.
+    pub fn is_empty(&self) -> bool {
+        self.inner.is_empty()
+    }
+
+    /// Returns an iterator over `(&str, &str)` header name/value pairs in sorted order.
+    pub fn iter(&self) -> HttpHeadersIter<'_> {
+        HttpHeadersIter {
+            inner: self.inner.iter(),
+        }
+    }
+}
+
+impl fmt::Debug for HttpHeaders {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt_redacted_headers(f, self.iter())
+    }
+}
+
+fn fmt_redacted_headers<'a>(
+    f: &mut fmt::Formatter<'_>,
+    iter: impl Iterator<Item = (&'a str, &'a str)>,
+) -> fmt::Result {
+    let mut map = f.debug_map();
+    for (name, value) in iter {
+        if HttpHeaders::is_sensitive_name(name) {
+            map.entry(&name, &"[REDACTED]");
+        } else {
+            map.entry(&name, &value);
+        }
+    }
+    map.finish()
+}
+
+/// Borrowing iterator over [`HttpHeaders`] with redacted [`fmt::Debug`] output.
+#[derive(Clone)]
+pub struct HttpHeadersIter<'a> {
+    inner: btree_map::Iter<'a, String, String>,
+}
+
+impl<'a> Iterator for HttpHeadersIter<'a> {
+    type Item = (&'a str, &'a str);
+
+    fn next(&mut self) -> Option<Self::Item> {
+        self.inner.next().map(|(k, v)| (k.as_str(), v.as_str()))
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        self.inner.size_hint()
+    }
+}
+
+impl DoubleEndedIterator for HttpHeadersIter<'_> {
+    fn next_back(&mut self) -> Option<Self::Item> {
+        self.inner
+            .next_back()
+            .map(|(k, v)| (k.as_str(), v.as_str()))
+    }
+}
+
+impl ExactSizeIterator for HttpHeadersIter<'_> {
+    fn len(&self) -> usize {
+        self.inner.len()
+    }
+}
+
+impl fmt::Debug for HttpHeadersIter<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt_redacted_headers(f, self.clone())
+    }
+}
+
+/// Owning iterator over [`HttpHeaders`] that never exposes header values in [`fmt::Debug`].
+pub struct HttpHeadersIntoIter {
+    inner: btree_map::IntoIter<String, String>,
+}
+
+impl Iterator for HttpHeadersIntoIter {
+    type Item = (String, String);
+
+    fn next(&mut self) -> Option<Self::Item> {
+        self.inner.next()
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        self.inner.size_hint()
+    }
+}
+
+impl DoubleEndedIterator for HttpHeadersIntoIter {
+    fn next_back(&mut self) -> Option<Self::Item> {
+        self.inner.next_back()
+    }
+}
+
+impl ExactSizeIterator for HttpHeadersIntoIter {
+    fn len(&self) -> usize {
+        self.inner.len()
+    }
+}
+
+impl fmt::Debug for HttpHeadersIntoIter {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("HttpHeadersIntoIter")
+            .field("remaining", &self.inner.len())
+            .finish()
+    }
+}
+
+impl IntoIterator for HttpHeaders {
+    type Item = (String, String);
+    type IntoIter = HttpHeadersIntoIter;
+
+    fn into_iter(self) -> Self::IntoIter {
+        HttpHeadersIntoIter {
+            inner: self.inner.into_iter(),
+        }
+    }
+}
+
+impl<'a> IntoIterator for &'a HttpHeaders {
+    type Item = (&'a str, &'a str);
+    type IntoIter = HttpHeadersIter<'a>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.iter()
+    }
+}
+
+impl<K, V> FromIterator<(K, V)> for HttpHeaders
+where
+    K: Into<String>,
+    V: Into<String>,
+{
+    fn from_iter<I: IntoIterator<Item = (K, V)>>(iter: I) -> Self {
+        let mut headers = Self::new();
+        headers.extend(iter);
+        headers
+    }
+}
+
+impl<K, V> Extend<(K, V)> for HttpHeaders
+where
+    K: Into<String>,
+    V: Into<String>,
+{
+    fn extend<I: IntoIterator<Item = (K, V)>>(&mut self, iter: I) {
+        for (k, v) in iter {
+            self.insert(k, v);
+        }
+    }
+}
+
+impl From<BTreeMap<String, String>> for HttpHeaders {
+    fn from(map: BTreeMap<String, String>) -> Self {
+        map.into_iter().collect()
+    }
+}
+
 /// Outgoing HTTP request produced by [`KoreanbotsClient`].
 ///
-/// Sensitive headers (such as `authorization`, `proxy-authorization`, `cookie`, `set-cookie`,
-/// `secret`, and `x-api-key`) are redacted in [`fmt::Debug`] output.
-#[derive(Clone, PartialEq, Eq)]
+/// Sensitive headers inside [`HttpHeaders`] are redacted in [`fmt::Debug`] output.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HttpRequest {
     pub method: HttpMethod,
     pub url: String,
-    pub headers: BTreeMap<String, String>,
+    pub headers: HttpHeaders,
     pub body: Option<Vec<u8>>,
 }
 
 /// Minimal HTTP response returned by an [`HttpClient`] implementation.
 ///
-/// Sensitive headers (such as `authorization`, `proxy-authorization`, `cookie`, `set-cookie`,
-/// `secret`, and `x-api-key`) are redacted in [`fmt::Debug`] output.
-#[derive(Clone, PartialEq, Eq)]
+/// Sensitive headers inside [`HttpHeaders`] are redacted in [`fmt::Debug`] output.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HttpResponse {
     pub status: u16,
-    pub headers: BTreeMap<String, String>,
+    pub headers: HttpHeaders,
     pub body: Vec<u8>,
-}
-
-fn is_sensitive_header(name: &str) -> bool {
-    name.eq_ignore_ascii_case("authorization")
-        || name.eq_ignore_ascii_case("proxy-authorization")
-        || name.eq_ignore_ascii_case("cookie")
-        || name.eq_ignore_ascii_case("set-cookie")
-        || name.eq_ignore_ascii_case("secret")
-        || name.eq_ignore_ascii_case("x-api-key")
-}
-
-struct RedactedHeaders<'a>(&'a BTreeMap<String, String>);
-
-impl fmt::Debug for RedactedHeaders<'_> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let mut map = f.debug_map();
-        for (name, value) in self.0 {
-            if is_sensitive_header(name) {
-                map.entry(name, &"[REDACTED]");
-            } else {
-                map.entry(name, value);
-            }
-        }
-        map.finish()
-    }
-}
-
-impl fmt::Debug for HttpRequest {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("HttpRequest")
-            .field("method", &self.method)
-            .field("url", &self.url)
-            .field("headers", &RedactedHeaders(&self.headers))
-            .field("body", &self.body)
-            .finish()
-    }
-}
-
-impl fmt::Debug for HttpResponse {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("HttpResponse")
-            .field("status", &self.status)
-            .field("headers", &RedactedHeaders(&self.headers))
-            .field("body", &self.body)
-            .finish()
-    }
 }
 
 /// Rate-limit metadata extracted from Koreanbots API response headers.
@@ -130,10 +308,10 @@ struct RateLimitState {
 
 impl RateLimitInfo {
     /// Parses `x-ratelimit-*` headers case-insensitively from a response header map.
-    pub fn from_headers(headers: &BTreeMap<String, String>) -> Self {
+    pub fn from_headers(headers: &HttpHeaders) -> Self {
         let mut info = Self::default();
         for (k, v) in headers {
-            match k.to_ascii_lowercase().as_str() {
+            match k {
                 "x-ratelimit-limit" => info.limit = v.trim().parse::<u64>().ok(),
                 "x-ratelimit-remaining" => info.remaining = v.trim().parse::<u64>().ok(),
                 "x-ratelimit-reset" => info.reset_unix_secs = v.trim().parse::<u64>().ok(),
@@ -786,8 +964,8 @@ impl<H: HttpClient, S: Sleeper, K: Clock> KoreanbotsClient<H, S, K> {
     }
 
     async fn fetch_raw_text(&self, url: String) -> Result<String, KoreanbotsError<H::Error>> {
-        let mut headers = BTreeMap::new();
-        headers.insert("user-agent".to_owned(), self.user_agent.clone());
+        let mut headers = HttpHeaders::new();
+        headers.insert("user-agent", self.user_agent.clone());
         let resp = self
             .execute_with_retry(|| HttpRequest {
                 method: HttpMethod::Get,
@@ -843,15 +1021,15 @@ impl<H: HttpClient, S: Sleeper, K: Clock> KoreanbotsClient<H, S, K> {
         }
 
         let url = format!("{}{}", self.api_base_url, path_and_query);
-        let mut headers = BTreeMap::new();
-        headers.insert("user-agent".to_owned(), self.user_agent.clone());
-        headers.insert("accept".to_owned(), "application/json".to_owned());
+        let mut headers = HttpHeaders::new();
+        headers.insert("user-agent", self.user_agent.clone());
+        headers.insert("accept", "application/json");
         if body.is_some() {
-            headers.insert("content-type".to_owned(), "application/json".to_owned());
+            headers.insert("content-type", "application/json");
         }
         if let Some(token) = &self.token {
             // Koreanbots expects the raw token in `Authorization` (without `Bearer ` prefix).
-            headers.insert("authorization".to_owned(), token.as_str().to_owned());
+            headers.insert("authorization", token.as_str());
         }
 
         let resp = self

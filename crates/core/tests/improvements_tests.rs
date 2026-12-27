@@ -1,9 +1,10 @@
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::VecDeque;
 use std::num::NonZeroU64;
 use std::sync::{Arc, Mutex};
 
 use koreanbots_core::client::{
-    AuthToken, Clock, HttpClient, HttpRequest, HttpResponse, KoreanbotsClient, RetryConfig, Sleeper,
+    AuthToken, Clock, HttpClient, HttpHeaders, HttpRequest, HttpResponse, KoreanbotsClient,
+    RetryConfig, Sleeper,
 };
 use koreanbots_core::id::ResourceId;
 use koreanbots_core::model::{Bot, BotStatsUpdate, Server, User, VoteCheck};
@@ -57,13 +58,9 @@ impl Clock for FixedClock {
 }
 
 fn json_resp(status: u16, headers: Vec<(&str, &str)>, body: &str) -> HttpResponse {
-    let mut map = BTreeMap::new();
-    for (k, v) in headers {
-        map.insert(k.to_owned(), v.to_owned());
-    }
     HttpResponse {
         status,
-        headers: map,
+        headers: HttpHeaders::from_iter(headers),
         body: body.as_bytes().to_vec(),
     }
 }

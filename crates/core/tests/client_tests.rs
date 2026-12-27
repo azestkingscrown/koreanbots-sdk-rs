@@ -2,8 +2,8 @@ use std::collections::{BTreeMap, VecDeque};
 use std::sync::{Arc, Mutex};
 
 use koreanbots_core::client::{
-    AuthToken, Clock, HttpClient, HttpMethod, HttpRequest, HttpResponse, KoreanbotsClient,
-    KoreanbotsError, RetryConfig, Sleeper,
+    AuthToken, Clock, HttpClient, HttpHeaders, HttpMethod, HttpRequest, HttpResponse,
+    KoreanbotsClient, KoreanbotsError, RetryConfig, Sleeper,
 };
 use koreanbots_core::model::BotStatsUpdate;
 
@@ -56,13 +56,9 @@ impl Clock for FixedClock {
 }
 
 fn json_resp(status: u16, headers: Vec<(&str, &str)>, body: &str) -> HttpResponse {
-    let mut map = BTreeMap::new();
-    for (k, v) in headers {
-        map.insert(k.to_owned(), v.to_owned());
-    }
     HttpResponse {
         status,
-        headers: map,
+        headers: HttpHeaders::from_iter(headers),
         body: body.as_bytes().to_vec(),
     }
 }
@@ -172,23 +168,17 @@ fn endpoints_auth_headers_encoding_and_ratelimit_retries_work() {
         reqs[0].url,
         "https://koreanbots.dev/api/v2/bots/653534001742741552/stats"
     );
-    assert_eq!(
-        reqs[0].headers.get("authorization").map(String::as_str),
-        Some("kb_test_secret")
-    );
+    assert_eq!(reqs[0].headers.get("authorization"), Some("kb_test_secret"));
     assert_eq!(
         reqs[2].url,
         "https://koreanbots.dev/api/v2/search/bots?query=%ED%95%9C%EA%B5%AD%20%EB%94%94%EC%8A%A4%EC%BD%94%EB%93%9C&page=2"
     );
     assert_eq!(
-        reqs[0].headers.get("content-type").map(String::as_str),
+        reqs[0].headers.get("content-type"),
         Some("application/json")
     );
     assert!(!reqs[2].headers.contains_key("content-type"));
-    assert_eq!(
-        reqs[2].headers.get("accept").map(String::as_str),
-        Some("application/json")
-    );
+    assert_eq!(reqs[2].headers.get("accept"), Some("application/json"));
 }
 
 #[test]
@@ -358,18 +348,15 @@ fn all_rest_endpoints_auth_guards_and_exhausted_rate_limits() {
 
 #[test]
 fn http_request_and_response_debug_redact_sensitive_headers() {
-    let mut headers = BTreeMap::new();
-    headers.insert("authorization".to_owned(), "tok_lower_secret".to_owned());
-    headers.insert("Authorization".to_owned(), "tok_mixed_secret".to_owned());
-    headers.insert(
-        "proxy-authorization".to_owned(),
-        "proxy_secret_value".to_owned(),
-    );
-    headers.insert("cookie".to_owned(), "session=cookie_secret".to_owned());
-    headers.insert("secret".to_owned(), "webhook_secret_value".to_owned());
-    headers.insert("x-api-key".to_owned(), "api_key_secret_value".to_owned());
-    headers.insert("user-agent".to_owned(), "koreanbots-sdk-test".to_owned());
-    headers.insert("accept".to_owned(), "application/json".to_owned());
+    let mut headers = HttpHeaders::new();
+    headers.insert("authorization", "tok_lower_secret");
+    headers.insert("Authorization", "tok_mixed_secret");
+    headers.insert("proxy-authorization", "proxy_secret_value");
+    headers.insert("cookie", "session=cookie_secret");
+    headers.insert("secret", "webhook_secret_value");
+    headers.insert("x-api-key", "api_key_secret_value");
+    headers.insert("user-agent", "koreanbots-sdk-test");
+    headers.insert("accept", "application/json");
 
     let req = HttpRequest {
         method: HttpMethod::Get,
@@ -378,7 +365,13 @@ fn http_request_and_response_debug_redact_sensitive_headers() {
         body: None,
     };
 
-    for dbg in [format!("{req:?}"), format!("{req:#?}")] {
+    for dbg in [
+        format!("{req:?}"),
+        format!("{req:#?}"),
+        format!("{:?}", req.headers),
+        format!("{:#?}", req.headers),
+        format!("{:?}", req.headers.iter()),
+    ] {
         for leaked in [
             "tok_lower_secret",
             "tok_mixed_secret",
@@ -392,6 +385,23 @@ fn http_request_and_response_debug_redact_sensitive_headers() {
         assert!(dbg.contains("[REDACTED]"), "missing [REDACTED] in: {dbg}");
         assert!(dbg.contains("koreanbots-sdk-test"));
         assert!(dbg.contains("application/json"));
+    }
+
+    let into_iter_dbg = format!("{:?}", req.headers.clone().into_iter());
+    for leaked in [
+        "tok_lower_secret",
+        "tok_mixed_secret",
+        "proxy_secret_value",
+        "cookie_secret",
+        "webhook_secret_value",
+        "api_key_secret_value",
+        "koreanbots-sdk-test",
+        "application/json",
+    ] {
+        assert!(
+            !into_iter_dbg.contains(leaked),
+            "leaked `{leaked}` in: {into_iter_dbg}"
+        );
     }
 
     let transport = MockTransport::with_responses(vec![json_resp(
@@ -412,28 +422,77 @@ fn http_request_and_response_debug_redact_sensitive_headers() {
     assert_eq!(recorded.len(), 1);
     let sent = &recorded[0];
     assert_eq!(
-        sent.headers.get("authorization").map(String::as_str),
+        sent.headers.get("authorization"),
         Some("kb_super_secret_token")
     );
-    for dbg in [format!("{sent:?}"), format!("{sent:#?}")] {
+    assert_eq!(
+        sent.headers.get("Authorization"),
+        Some("kb_super_secret_token")
+    );
+    for dbg in [
+        format!("{sent:?}"),
+        format!("{sent:#?}"),
+        format!("{:?}", sent.headers),
+        format!("{:#?}", sent.headers),
+    ] {
         assert!(!dbg.contains("kb_super_secret_token"));
         assert!(dbg.contains("[REDACTED]"));
     }
 
-    let mut resp_headers = BTreeMap::new();
-    resp_headers.insert("set-cookie".to_owned(), "sid=resp_cookie_secret".to_owned());
-    resp_headers.insert("authorization".to_owned(), "resp_auth_secret".to_owned());
-    resp_headers.insert("x-ratelimit-remaining".to_owned(), "42".to_owned());
+    let mut resp_headers = HttpHeaders::new();
+    resp_headers.insert("set-cookie", "sid=resp_cookie_secret");
+    resp_headers.insert("authorization", "resp_auth_secret");
+    resp_headers.insert("x-ratelimit-remaining", "42");
     let resp = HttpResponse {
         status: 200,
         headers: resp_headers,
         body: Vec::new(),
     };
-    for dbg in [format!("{resp:?}"), format!("{resp:#?}")] {
+    for dbg in [
+        format!("{resp:?}"),
+        format!("{resp:#?}"),
+        format!("{:?}", resp.headers),
+        format!("{:#?}", resp.headers),
+    ] {
         assert!(!dbg.contains("resp_cookie_secret"));
         assert!(!dbg.contains("resp_auth_secret"));
         assert!(dbg.contains("[REDACTED]"));
         assert!(dbg.contains("x-ratelimit-remaining"));
         assert!(dbg.contains("42"));
     }
+}
+
+#[test]
+fn http_headers_case_insensitive_operations_and_from_btree_map() {
+    let mut headers = HttpHeaders::new();
+    assert!(headers.is_empty());
+    assert_eq!(headers.len(), 0);
+
+    assert_eq!(headers.insert("authorization", "first"), None);
+    assert_eq!(
+        headers.insert("Authorization", "second"),
+        Some("first".to_owned())
+    );
+    assert_eq!(headers.len(), 1);
+    assert!(!headers.is_empty());
+    assert_eq!(headers.get("AUTHORIZATION"), Some("second"));
+    assert_eq!(headers.get("authorization"), Some("second"));
+    assert!(headers.contains_key("Authorization"));
+
+    assert_eq!(headers.remove("AUTHORIZATION"), Some("second".to_owned()));
+    assert!(headers.is_empty());
+    assert!(!headers.contains_key("authorization"));
+
+    let mut map = BTreeMap::new();
+    map.insert("X-API-KEY".to_owned(), "secret_key_value".to_owned());
+    map.insert("Accept".to_owned(), "application/json".to_owned());
+    let from_map = HttpHeaders::from(map);
+    assert_eq!(from_map.len(), 2);
+    assert_eq!(from_map.get("x-api-key"), Some("secret_key_value"));
+    assert_eq!(from_map.get("accept"), Some("application/json"));
+
+    let dbg = format!("{from_map:?}");
+    assert!(!dbg.contains("secret_key_value"));
+    assert!(dbg.contains("[REDACTED]"));
+    assert!(dbg.contains("application/json"));
 }
