@@ -7,6 +7,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::future::Future;
+use std::str::FromStr;
 use std::sync::{Arc, Mutex};
 
 use serde::de::DeserializeOwned;
@@ -43,7 +44,10 @@ impl HttpMethod {
 }
 
 /// Outgoing HTTP request produced by [`KoreanbotsClient`].
-#[derive(Debug, Clone, PartialEq, Eq)]
+///
+/// Sensitive headers (such as `authorization`, `proxy-authorization`, `cookie`, `set-cookie`,
+/// `secret`, and `x-api-key`) are redacted in [`fmt::Debug`] output.
+#[derive(Clone, PartialEq, Eq)]
 pub struct HttpRequest {
     pub method: HttpMethod,
     pub url: String,
@@ -52,11 +56,60 @@ pub struct HttpRequest {
 }
 
 /// Minimal HTTP response returned by an [`HttpClient`] implementation.
-#[derive(Debug, Clone, PartialEq, Eq)]
+///
+/// Sensitive headers (such as `authorization`, `proxy-authorization`, `cookie`, `set-cookie`,
+/// `secret`, and `x-api-key`) are redacted in [`fmt::Debug`] output.
+#[derive(Clone, PartialEq, Eq)]
 pub struct HttpResponse {
     pub status: u16,
     pub headers: BTreeMap<String, String>,
     pub body: Vec<u8>,
+}
+
+fn is_sensitive_header(name: &str) -> bool {
+    name.eq_ignore_ascii_case("authorization")
+        || name.eq_ignore_ascii_case("proxy-authorization")
+        || name.eq_ignore_ascii_case("cookie")
+        || name.eq_ignore_ascii_case("set-cookie")
+        || name.eq_ignore_ascii_case("secret")
+        || name.eq_ignore_ascii_case("x-api-key")
+}
+
+struct RedactedHeaders<'a>(&'a BTreeMap<String, String>);
+
+impl fmt::Debug for RedactedHeaders<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut map = f.debug_map();
+        for (name, value) in self.0 {
+            if is_sensitive_header(name) {
+                map.entry(name, &"[REDACTED]");
+            } else {
+                map.entry(name, value);
+            }
+        }
+        map.finish()
+    }
+}
+
+impl fmt::Debug for HttpRequest {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("HttpRequest")
+            .field("method", &self.method)
+            .field("url", &self.url)
+            .field("headers", &RedactedHeaders(&self.headers))
+            .field("body", &self.body)
+            .finish()
+    }
+}
+
+impl fmt::Debug for HttpResponse {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("HttpResponse")
+            .field("status", &self.status)
+            .field("headers", &RedactedHeaders(&self.headers))
+            .field("body", &self.body)
+            .finish()
+    }
 }
 
 /// Rate-limit metadata extracted from Koreanbots API response headers.
@@ -175,6 +228,13 @@ impl TryFrom<String> for AuthToken {
 impl TryFrom<&str> for AuthToken {
     type Error = TokenError;
     fn try_from(value: &str) -> Result<Self, Self::Error> {
+        Self::new(value)
+    }
+}
+
+impl FromStr for AuthToken {
+    type Err = TokenError;
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
         Self::new(value)
     }
 }

@@ -82,14 +82,7 @@ impl HttpClient for ReqwestHttpClient {
             HttpMethod::Post => reqwest::Method::POST,
         };
 
-        let mut header_map = HeaderMap::new();
-        for (name, value) in request.headers {
-            let h_name = HeaderName::from_bytes(name.as_bytes())
-                .map_err(|e| ReqwestClientError::InvalidHeader(e.to_string()))?;
-            let h_val = HeaderValue::from_str(&value)
-                .map_err(|e| ReqwestClientError::InvalidHeader(e.to_string()))?;
-            header_map.insert(h_name, h_val);
-        }
+        let header_map = build_header_map(request.headers)?;
 
         let mut builder = self
             .client
@@ -115,6 +108,28 @@ impl HttpClient for ReqwestHttpClient {
             body,
         })
     }
+}
+
+fn is_sensitive_header(name: &HeaderName) -> bool {
+    matches!(
+        name.as_str(),
+        "authorization" | "proxy-authorization" | "cookie" | "set-cookie" | "secret" | "x-api-key"
+    )
+}
+
+fn build_header_map(headers: BTreeMap<String, String>) -> Result<HeaderMap, ReqwestClientError> {
+    let mut header_map = HeaderMap::new();
+    for (name, value) in headers {
+        let h_name = HeaderName::from_bytes(name.as_bytes())
+            .map_err(|e| ReqwestClientError::InvalidHeader(e.to_string()))?;
+        let mut h_val = HeaderValue::from_str(&value)
+            .map_err(|e| ReqwestClientError::InvalidHeader(e.to_string()))?;
+        if is_sensitive_header(&h_name) {
+            h_val.set_sensitive(true);
+        }
+        header_map.insert(h_name, h_val);
+    }
+    Ok(header_map)
 }
 
 #[cfg(test)]
@@ -144,5 +159,48 @@ mod tests {
             .build()
             .unwrap();
         assert_eq!(ReqwestHttpClient::from_client(custom).timeout(), None);
+    }
+
+    #[test]
+    fn build_header_map_marks_sensitive_headers() {
+        let mut raw = BTreeMap::new();
+        raw.insert("authorization".to_owned(), "kb_lower_secret".to_owned());
+        raw.insert("Authorization".to_owned(), "kb_mixed_secret".to_owned());
+        raw.insert("secret".to_owned(), "whsec_value".to_owned());
+        raw.insert("x-api-key".to_owned(), "api_key_value".to_owned());
+        raw.insert("user-agent".to_owned(), "koreanbots-sdk-test".to_owned());
+
+        let map = build_header_map(raw).unwrap();
+
+        let auth = map.get("authorization").unwrap();
+        assert!(auth.is_sensitive());
+        assert_eq!(auth.to_str().unwrap(), "kb_lower_secret");
+
+        let secret = map.get("secret").unwrap();
+        assert!(secret.is_sensitive());
+        assert_eq!(secret.to_str().unwrap(), "whsec_value");
+
+        let api_key = map.get("x-api-key").unwrap();
+        assert!(api_key.is_sensitive());
+        assert_eq!(api_key.to_str().unwrap(), "api_key_value");
+
+        let ua = map.get("user-agent").unwrap();
+        assert!(!ua.is_sensitive());
+        assert_eq!(ua.to_str().unwrap(), "koreanbots-sdk-test");
+
+        let dbg = format!("{map:?}");
+        assert!(!dbg.contains("kb_lower_secret"));
+        assert!(!dbg.contains("kb_mixed_secret"));
+        assert!(!dbg.contains("whsec_value"));
+        assert!(!dbg.contains("api_key_value"));
+        assert!(dbg.contains("koreanbots-sdk-test"));
+
+        let mut mixed_only = BTreeMap::new();
+        mixed_only.insert("Authorization".to_owned(), "kb_only_mixed".to_owned());
+        let mixed_map = build_header_map(mixed_only).unwrap();
+        let mixed_auth = mixed_map.get("authorization").unwrap();
+        assert!(mixed_auth.is_sensitive());
+        assert_eq!(mixed_auth.to_str().unwrap(), "kb_only_mixed");
+        assert!(!format!("{mixed_map:?}").contains("kb_only_mixed"));
     }
 }

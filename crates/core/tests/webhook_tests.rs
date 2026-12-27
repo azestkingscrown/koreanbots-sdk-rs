@@ -130,3 +130,18 @@ fn futures_poll<F: std::future::Future<Output = ()>>(fut: F) {
         Poll::Pending => panic!("unexpected Poll::Pending in synchronous test"),
     }
 }
+
+#[test]
+fn challenge_response_debug_redacts_secret() {
+    let raw_secret = "66682ec7-cccd-4640-8df3-601e3e43060f";
+    let resp = handle_challenge_query(&format!("?secret={raw_secret}")).unwrap();
+
+    assert_eq!(resp.secret, raw_secret);
+    let json = serde_json::to_string(&resp).unwrap();
+    assert!(json.contains(raw_secret));
+
+    for dbg in [format!("{resp:?}"), format!("{resp:#?}")] {
+        assert!(!dbg.contains(raw_secret));
+        assert!(dbg.contains("[REDACTED]"));
+    }
+}
